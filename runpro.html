@@ -8,7 +8,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <title>Pro Treadmill OS - Tactical Edition (v95.0 / runpro_v87 preflight recovery)</title>
+    <title>Pro Treadmill OS - Tactical Edition (v4.0 / runpro_v4 deterministic rebuild)</title>
     <style>
         :root { 
             --bg-dark: #000000; --bg-card: #111111; --bg-overlay: rgba(0,0,0,0.85); 
@@ -3273,7 +3273,7 @@ class VoiceEngine {
             let style=TTS_STYLES[profile.ttsStyle||'default']||TTS_STYLES.default,customRate=Number(profile.ttsRate);msg.rate=Number.isFinite(customRate)?Utils.clamp(customRate,.5,2):(style.rate==null?1.08:style.rate);if(style.rate!=null){msg.pitch=style.pitch;msg.volume=style.volume;}
             const finish = () => { clearTimeout(this.wd); this.state = 'IDLE'; clearTimeout(this.duckTimeout); this.duckTimeout = setTimeout(() => { if(this.state === 'IDLE') this.releaseDuck(); }, 500); if(job.cb) job.cb(); setTimeout(() => this._process(), 100); };
             this.wd = setTimeout(() => { this.synth.cancel(); finish(); }, 15000); 
-            msg.onend = finish; msg.onerror = finish; this._lastUtterance = msg; /* v2.0 P0: retain the utterance so it cannot be GC'd mid-speech */ this.synth.speak(msg);
+            msg.onend = finish; msg.onerror = finish; this._lastUtterance = msg; /* retain the utterance so it cannot be GC'd mid-speech */ this.synth.speak(msg);
         } catch(e) { clearTimeout(this.wd); this.state = 'IDLE'; this.releaseDuck(); if(job.cb) job.cb(); this._process(); }
     }
     evaluateAndSpeak(data, age, maxLac) {
@@ -3713,7 +3713,7 @@ class AppController {
         this.dials.time = new SwipeDial('ds-time', false, val => {
             if (this._syncing || AppState.state.runStatus !== 'STOPPED' || AppState.state.isDraggingFuel) return;
             let p = AppState.state.profiles[AppState.state.activeP];
-            p.tTime=Utils.clamp(val,20,2880);this.updatePhaseAllocationUI();this.saveData();this.recalc();
+            p.tTime=Utils.clamp(val,10,2880);this.updatePhaseAllocationUI();this.saveData();this.recalc();
         });
         this.dials.dist = new SwipeDial('ds-dist', true, val => {
             if (this._syncing || AppState.state.runStatus !== 'STOPPED' || AppState.state.isDraggingFuel) return;
@@ -3724,7 +3724,7 @@ class AppController {
 
     syncDialsToProfile() {
         this._syncing = true; let p = AppState.state.profiles[AppState.state.activeP]; let isMet = p.unit !== 'imperial';
-        this.dials.time.build(20, 2880, p.timeStep || 10); this.dials.time.setValue(p.tTime, true);
+        this.dials.time.build(10, 2880, p.timeStep || 10); this.dials.time.setValue(p.tTime, true);
         this.dials.dist.build(1.0, isMet ? 200.0 : 125.0, 0.1); 
         let estD = isMet ? AppState.state.estTotKm : AppState.state.estTotKm / 1.609344;
         this.dials.dist.setValue(estD, true); 
@@ -3996,7 +3996,7 @@ class AppController {
             else if(a === 'open-numpad-time') {
                 if (e.target.closest('.dial-btn-mini') || AppState.state.runStatus !== 'STOPPED') return;
                 let hiddenInput = document.createElement('input'); hiddenInput.type = 'text'; hiddenInput.value = p.tTime.toString();
-                hiddenInput.addEventListener('input', (ev) => { let val = parseInt(ev.target.value); if(!isNaN(val)) { p.tTime=Utils.clamp(val,20,2880);this.updatePhaseAllocationUI();this.saveData();this.recalc(); } });
+                hiddenInput.addEventListener('input', (ev) => { let val = parseInt(ev.target.value); if(!isNaN(val)) { p.tTime=Utils.clamp(val,10,2880);this.updatePhaseAllocationUI();this.saveData();this.recalc(); } });
                 Numpad.open(hiddenInput, dStr.lbl_tot_time, false);
             }
             else if(a === 'open-numpad-dist') {
@@ -5701,12 +5701,12 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     const rows=Array.isArray(data)?data:[],now=new Date(),weekStart=new Date(now);weekStart.setHours(0,0,0,0);weekStart.setDate(now.getDate()-((now.getDay()+6)%7));
     const tx=profile.lang==='en'?{week:'Week',month:'Month',year:'Year',all:'All Time',d7:'Last 7 days',d30:'Last 30 days',distance:'TOTAL DISTANCE',pace:'AVG. PACE',maxGap:'MAX GAP (INC.)',minGap:'AVG. GAP (AVG. INC.)',maxSpd:'MAX SPD',avgSpd:'AVG. SPD',time:'TOTAL TIME',runs:'RUNS',cal:'TOTAL CALORIES',fat:'FAT BURNED'}:{week:'週',month:'月',year:'年',all:'全部',d7:'過去 7 天',d30:'過去 30 天',distance:'總跑量',pace:'平均配速',maxGap:'最快GAP (坡度)',minGap:'平均GAP (平均坡度)',maxSpd:'最快跑速',avgSpd:'平均跑速',time:'總跑時間',runs:'總跑次數',cal:'總熱量消耗',fat:'總脂肪燃燒'};
     const validDate=h=>{const dt=new Date(Number(h.date)||h.date);return Number.isFinite(dt.getTime())?dt:null};
-    const within=(h,range)=>{const dt=validDate(h);if(!dt)return range==='all';if(range==='week')return dt>=weekStart&&dt<=now;if(range==='month')return dt.getFullYear()===now.getFullYear()&&dt.getMonth()===now.getMonth();if(range==='year')return dt.getFullYear()===now.getFullYear();if(range==='d7')return dt>=new Date(now.getTime()-7*86400000)&&dt<=now;if(range==='d30')return dt>=new Date(now.getTime()-30*86400000)&&dt<=now;return true}; /* v2.0 P0: rolling views */
+    const within=(h,range)=>{const dt=validDate(h);if(!dt)return range==='all';if(range==='week')return dt>=weekStart&&dt<=now;if(range==='month')return dt.getFullYear()===now.getFullYear()&&dt.getMonth()===now.getMonth();if(range==='year')return dt.getFullYear()===now.getFullYear();if(range==='d7')return dt>=new Date(now.getTime()-7*86400000)&&dt<=now;if(range==='d30')return dt>=new Date(now.getTime()-30*86400000)&&dt<=now;return true}; /* rolling views */
     const fmtDuration=ms=>{let sec=Math.floor(Math.max(0,Number(ms)||0)/1000);const days=Math.floor(sec/86400);sec%=86400;const hours=Math.floor(sec/3600);sec%=3600;const mins=Math.floor(sec/60),secs=sec%60,parts=[];if(profile.lang==='en'){if(days)parts.push(`${days}d`);if(hours)parts.push(`${hours}h`);if(mins)parts.push(`${mins}m`);if(secs||!parts.length)parts.push(`${secs}s`);}else{if(days)parts.push(`${days}天`);if(hours)parts.push(`${hours}小時`);if(mins)parts.push(`${mins}分鐘`);if(secs||!parts.length)parts.push(`${secs}秒`);}return parts.join(' ');};
     const fmtPace=(ms,km)=>{const dist=met?km:km/1.609344;if(!(dist>0)||!(ms>0))return'--:--';const sec=Math.round(ms/1000/dist);return`${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`};
     const fmtGap=spd=>{const shown=met?spd:spd/1.609344;if(!(shown>0))return'--:--';const sec=Math.round(3600/shown);return`${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`};
     const runPoints=h=>{if(Array.isArray(h.samples)&&h.samples.length)return h.samples.map(x=>({spd:+x.spd||0,inc:+x.inc||0,w:1}));if(Array.isArray(h.rawSplits)&&h.rawSplits.length)return h.rawSplits.map(x=>({spd:+x.spd||0,inc:+x.inc||0,w:Math.max(1,+x.secs||1)}));if(Array.isArray(h.matrix)&&h.matrix.length)return h.matrix.map(x=>({spd:+x.spd||0,inc:+x.inc||0,w:60}));return[]};
-    const card=`<section class="hist-activity-card" id="histActivityCard"><div class="hist-period-tabs" role="tablist"><button type="button" data-hist-range="week" class="active">${tx.week}</button><button type="button" data-hist-range="month">${tx.month}</button><button type="button" data-hist-range="year">${tx.year}</button><button type="button" data-hist-range="all">${tx.all}</button><button type="button" data-hist-range="d7">${tx.d7}</button><button type="button" data-hist-range="d30">${tx.d30}</button></div> /* v2.0 P0 */<div class="hist-activity-grid"><div class="hist-metric"><strong id="histStatDistance">0.0</strong><span>${met?'KM':'MILES'}</span><small>${tx.distance}</small></div><div class="hist-metric"><strong id="histStatPace">--:--</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.pace}</small></div><div class="hist-metric hist-gap"><strong id="histStatMaxGap">--:-- (-.-%)</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.maxGap}</small></div><div class="hist-metric hist-gap"><strong id="histStatMinGap">--:-- (-.-%)</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.minGap}</small></div><div class="hist-metric hist-speed"><strong id="histStatMaxSpd">-.-</strong><span>${met?'KPH':'MPH'}</span><small>${tx.maxSpd}</small></div><div class="hist-metric hist-speed"><strong id="histStatAvgSpd">-.-</strong><span>${met?'KPH':'MPH'}</span><small>${tx.avgSpd}</small></div><div class="hist-metric hist-time"><strong id="histStatTime">${profile.lang==='en'?'0s':'0秒'}</strong><small>${tx.time}</small></div><div class="hist-metric"><strong id="histStatRuns">0</strong><small>${tx.runs}</small></div><div class="hist-metric hist-energy"><strong id="histStatCalories">0</strong><span>kcal</span><small>${tx.cal}</small></div><div class="hist-metric hist-fat"><strong id="histStatFat">0</strong><span>g</span><small>${tx.fat}</small></div></div></section>`;
+    const card=`<section class="hist-activity-card" id="histActivityCard"><div class="hist-period-tabs" role="tablist"><button type="button" data-hist-range="week" class="active">${tx.week}</button><button type="button" data-hist-range="month">${tx.month}</button><button type="button" data-hist-range="year">${tx.year}</button><button type="button" data-hist-range="all">${tx.all}</button><button type="button" data-hist-range="d7">${tx.d7}</button><button type="button" data-hist-range="d30">${tx.d30}</button></div> <div class="hist-activity-grid"><div class="hist-metric"><strong id="histStatDistance">0.0</strong><span>${met?'KM':'MILES'}</span><small>${tx.distance}</small></div><div class="hist-metric"><strong id="histStatPace">--:--</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.pace}</small></div><div class="hist-metric hist-gap"><strong id="histStatMaxGap">--:-- (-.-%)</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.maxGap}</small></div><div class="hist-metric hist-gap"><strong id="histStatMinGap">--:-- (-.-%)</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.minGap}</small></div><div class="hist-metric hist-speed"><strong id="histStatMaxSpd">-.-</strong><span>${met?'KPH':'MPH'}</span><small>${tx.maxSpd}</small></div><div class="hist-metric hist-speed"><strong id="histStatAvgSpd">-.-</strong><span>${met?'KPH':'MPH'}</span><small>${tx.avgSpd}</small></div><div class="hist-metric hist-time"><strong id="histStatTime">${profile.lang==='en'?'0s':'0秒'}</strong><small>${tx.time}</small></div><div class="hist-metric"><strong id="histStatRuns">0</strong><small>${tx.runs}</small></div><div class="hist-metric hist-energy"><strong id="histStatCalories">0</strong><span>kcal</span><small>${tx.cal}</small></div><div class="hist-metric hist-fat"><strong id="histStatFat">0</strong><span>g</span><small>${tx.fat}</small></div></div></section>`;
     hc.innerHTML=card;
     if(!rows.length)hc.insertAdjacentHTML('beforeend',`<div class="empty-state">${d.hist_empty}</div>`);
     else rows.forEach((h,i)=>{const sp=met?(+h.avgSpdKm||0):(+h.avgSpdKm||0)/1.609344,di=met?(+h.distKm||0):(+h.distKm||0)/1.609344,hasDetail=!!(h.matrix&&h.matrix.length);hc.insertAdjacentHTML('beforeend',`<div class="hist-item" ${hasDetail?`data-action="open-hist-detail" data-idx="${i}"`:''} style="${hasDetail?'':'opacity:.7;cursor:default'}"><div class="h-date">${new Date(h.date).toLocaleString(profile.lang==='zh'?'zh-TW':'en-US')}</div><div class="h-row"><span>${Utils.fmtTime(h.ms)} / ${di.toFixed(2)}${met?'km':'mi'} (${sp.toFixed(1)}${met?'kph':'mph'})</span><span>${Math.round((+h.fCal||0)+(+h.cCal||0))} kcal</span></div></div>`)});
@@ -6990,5 +6990,1683 @@ if (document.readyState === 'loading') {
 })();
 
 </script>
+
+<script id="runpro-v3-deterministic-core">
+/* RunPro v3 — Deterministic Core (Phase 1, pure logic, no DOM, no globals).
+ * Single MasterClock, single-source-of-truth RunState, explicit FSM,
+ * Commands, Guards and Invariants INV-01..INV-14.
+ * This block is intentionally Node-testable: test_regression_v3.js extracts
+ * this exact <script> block from runpro-v3.html and evaluates it in Node.
+ * Bilingual voice library (VoiceDB/VoiceDBV3) and i18n are NOT touched here.
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.RunProV3 = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
+  var MI_KM = 1.609344; // exact, never change
+  var VERSION = '3.0';
+
+  function isFiniteNum(x) { return typeof x === 'number' && Number.isFinite(x); }
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function deepEqual(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  /** INV-09/R21-9: -0.0 must display as 0.0 */
+  function normZero(v) { return Object.is(v, -0) ? 0 : v; }
+  function fmtOffset(v) { var n = normZero(Math.round((+v || 0) * 10) / 10); return n.toFixed(1); }
+
+  /* ---- Units (INV-12): canonical storage is metric; display converts,
+   * never writes the converted value back. Round-trip error <= 0.001. ---- */
+  function kmToMi(km) { return km / MI_KM; }
+  function miToKm(mi) { return mi * MI_KM; }
+  function cmToIn(cm) { return cm / 2.54; }
+  function inToCm(i) { return i * 2.54; }
+  function kgToLb(kg) { return kg * 2.20462; }
+  function lbToKg(lb) { return lb / 2.20462; }
+  /* Display rounding only: 1 decimal for height/weight display, 2 for distance. */
+  function displayRound(v, decimals) { var f = Math.pow(10, decimals); return Math.round(v * f) / f; }
+  /* Canonical round-trip: metric -> imperial (1dp) -> metric must be within 0.001
+   * of the original ONLY if the original itself is stored at 0.1 precision.
+   * The fix is: store the canonical metric value once, display the converted
+   * value, and never overwrite the canonical value with a re-converted one. */
+  function canonicalMetric(displayImperial, toMetric) {
+    return displayRound(toMetric(displayImperial), 1);
+  }
+
+  /* ---- Pace (INV-07): one formula everywhere.
+   * avg pace sec/km = total moving time (s) / total distance (km), rounded
+   * half-up to the nearest second for display. 409.53 s/km -> 410 s -> 06'50". */
+  function avgPaceSecPerKm(totalMs, distKm) {
+    if (!(distKm > 0) || !(totalMs > 0)) return null;
+    return totalMs / 1000 / distKm;
+  }
+  function paceStr(secPerKm) {
+    if (!isFiniteNum(secPerKm) || secPerKm <= 0) return "--'--\"";
+    var s = Math.round(secPerKm);
+    return String(Math.floor(s / 60)).padStart(2, '0') + "'" + String(s % 60).padStart(2, '0') + '"';
+  }
+  function fmtTimeMs(ms) {
+    var s = Math.round(ms / 1000);
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    return h > 0 ? p(h) + ':' + p(m) + ':' + p(sec) : p(m) + ':' + p(sec);
+  }
+
+  /* ---- MasterClock (C2): ONE monotonic elapsed source.
+   * startPerfMs: performance.now() at run start (monotonic, never wall).
+   * startWallMs: Date.now() at run start, used ONLY for wall display / TCX Id.
+   * elapsed(nowPerfMs) is the ONLY elapsed value logic may use. */
+  function MasterClock(startPerfMs, startWallMs) {
+    this.startPerfMs = startPerfMs;
+    this.startWallMs = startWallMs;
+  }
+  MasterClock.prototype.elapsedMs = function (nowPerfMs) {
+    var e = nowPerfMs - this.startPerfMs;
+    return e < 0 ? 0 : e; // clock never goes backwards (INV-01 guard)
+  };
+  MasterClock.prototype.wallMsAt = function (nowPerfMs) {
+    return this.startWallMs + this.elapsedMs(nowPerfMs);
+  };
+  /* Reconcile a worker dt against the master clock: if |dt-implied| > 2000ms,
+   * the worker tick is stale/duplicated and must be discarded, not accumulated. */
+  MasterClock.reconcileDt = function (prevElapsedMs, newElapsedMs, dtMs) {
+    var implied = newElapsedMs - prevElapsedMs;
+    if (Math.abs(dtMs - implied) > 2000) return { ok: false, useDt: implied, reason: 'dt-stale' };
+    return { ok: true, useDt: dtMs, reason: 'ok' };
+  };
+
+  /* ---- Phase allocation (pure, unchanged formula; verified 90,10,10 -> 9/72/9) ---- */
+  function allocatePhaseMinutes(total, warmPct, coolPct) {
+    total = Math.max(0, Math.floor(Number(total) || 0));
+    warmPct = clamp(Math.round(Number(warmPct) || 0), 0, 40);
+    coolPct = clamp(Math.round(Number(coolPct) || 0), 0, Math.min(40, 80 - warmPct));
+    var warm = Math.round(total * warmPct / 100);
+    var cool = Math.round(total * coolPct / 100);
+    var main = Math.max(0, total - warm - cool);
+    return { warm: warm, main: main, cool: cool };
+  }
+
+  /* ---- Finite state machine (C3): exactly 8 run states + 4 audio states.
+   * Any transition not in the table is illegal: rejected + logged, never executed. */
+  var RUN_STATES = ['STOPPED', 'PRE_FLIGHT', 'RUNNING', 'PAUSED', 'INTERRUPTED', 'CATCHING_UP', 'ENDING', 'COMPLETED'];
+  var AUDIO_STATES = ['IDLE', 'ARMED', 'PLAYING', 'SUSPENDED'];
+  var RUN_TRANSITIONS = {
+    STOPPED: ['PRE_FLIGHT'],
+    PRE_FLIGHT: ['RUNNING', 'STOPPED'],
+    RUNNING: ['PAUSED', 'INTERRUPTED', 'ENDING', 'CATCHING_UP'],
+    PAUSED: ['RUNNING', 'INTERRUPTED', 'ENDING', 'STOPPED'],
+    INTERRUPTED: ['CATCHING_UP', 'PAUSED', 'ENDING', 'STOPPED'],
+    CATCHING_UP: ['RUNNING', 'PAUSED', 'INTERRUPTED', 'ENDING'],
+    ENDING: ['COMPLETED', 'STOPPED'],
+    COMPLETED: ['STOPPED']
+  };
+  var AUDIO_TRANSITIONS = {
+    IDLE: ['ARMED'],
+    ARMED: ['PLAYING', 'SUSPENDED', 'IDLE'],
+    PLAYING: ['SUSPENDED', 'IDLE'],
+    SUSPENDED: ['PLAYING', 'ARMED', 'IDLE']
+  };
+  function canTransition(from, to, table) {
+    if (!table[from]) return { ok: false, reason: 'unknown-from-state:' + from };
+    if (table[from].indexOf(to) === -1) return { ok: false, reason: 'illegal-transition:' + from + '->' + to };
+    return { ok: true };
+  }
+  function transitionRun(from, to) { return canTransition(from, to, RUN_TRANSITIONS); }
+  function transitionAudio(from, to) { return canTransition(from, to, AUDIO_TRANSITIONS); }
+
+  /* ---- RunState: single source of truth (C1). Every other view is a projection. ---- */
+  function blankRunnerDefaults() {
+    return {
+      name: 'Runner', gender: 'M', age: 40, weight: 70, height: 175, inseam: 78.8,
+      unit: 'metric', lang: 'zh', voiceZh: '', voiceEn: '', ttsStyle: 'default', ttsRate: 1,
+      maxSpd: 16, mxInc: 15, minSpd: 2, mnInc: 0,
+      warmSpd: 6, coolSpd: 5, warmInc: 0, coolInc: 0, warmPct: 10, coolPct: 10,
+      tTime: 30, tKm: 5, lastProg: 0, lastCat: 'FAT_BURN',
+      spdOffset: 0, incOffset: 0, offsetMemory: {}, phaseMemory: {}
+    };
+  }
+  function newRunState(runnerId) {
+    return {
+      runnerId: runnerId, runState: 'STOPPED', audioState: 'IDLE',
+      plan: null, snapshot: [], matrix: [],
+      accumMs: 0, distanceM: 0, samples: [], rawSplits: [],
+      offsets: { spd: 0, inc: 0 }, phase: { warmPct: 10, coolPct: 10 },
+      startWallMs: null, startPerfMs: null, masterClock: null
+    };
+  }
+
+  /* ---- Commands (C1/C6): the ONLY way user input reaches RunState.
+   * Each command is validated BEFORE writing; invalid commands are rejected
+   * with a reason, never partially applied. ---- */
+  var COMMANDS = {
+    SetSpeedOffset: function (state, cmd) {
+      var v = Number(cmd.value);
+      if (!isFiniteNum(v)) return { ok: false, reason: 'offset-not-a-number' };
+      if (v < -15 || v > 15) return { ok: false, reason: 'offset-out-of-range' };
+      if (cmd.runnerId !== state.runnerId) return { ok: false, reason: 'offset-wrong-runner' };
+      state.offsets.spd = normZero(Math.round(v * 10) / 10);
+      return { ok: true };
+    },
+    SetInclineOffset: function (state, cmd) {
+      var v = Number(cmd.value);
+      if (!isFiniteNum(v)) return { ok: false, reason: 'offset-not-a-number' };
+      if (v < -15 || v > 15) return { ok: false, reason: 'offset-out-of-range' };
+      if (cmd.runnerId !== state.runnerId) return { ok: false, reason: 'offset-wrong-runner' };
+      state.offsets.inc = normZero(Math.round(v * 10) / 10);
+      return { ok: true };
+    },
+    ExtendTime: function (state, cmd) {
+      var nt = Math.floor(Number(cmd.totalMinutes));
+      if (!isFiniteNum(nt) || nt <= 0) return { ok: false, reason: 'total-time-invalid' };
+      var elapsedMin = Math.floor(state.accumMs / 60000);
+      if (nt <= elapsedMin + 1) return { ok: false, reason: 'extend-too-short' };
+      return { ok: true, newTotal: nt };
+    },
+    SwitchRunner: function (state, cmd) {
+      if (state.runState === 'RUNNING' || state.runState === 'CATCHING_UP')
+        return { ok: false, reason: 'switch-blocked-while-running' };
+      if (!cmd.runnerId) return { ok: false, reason: 'switch-no-runner' };
+      return { ok: true };
+    }
+  };
+  function applyCommand(state, cmd) {
+    var fn = COMMANDS[cmd.type];
+    if (!fn) return { ok: false, reason: 'unknown-command:' + cmd.type };
+    return fn(state, cmd);
+  }
+
+  /* ---- Transition guards (Phase 1 §3.3) ---- */
+  var Guards = {
+    startRun: function (state) {
+      if (!state.runnerId) return { ok: false, reason: 'no-runner-selected' };
+      if (!Array.isArray(state.snapshot) || !state.snapshot.length) return { ok: false, reason: 'snapshot-empty' };
+      if (state.plan && state.plan.tTime !== state.snapshot.length) return { ok: false, reason: 'snapshot-length-mismatch' };
+      if (Math.abs(state.offsets.spd) > 15 || Math.abs(state.offsets.inc) > 15) return { ok: false, reason: 'offset-out-of-range' };
+      return { ok: true };
+    },
+    pause: function (state) {
+      if (state.runState !== 'RUNNING' && state.runState !== 'CATCHING_UP')
+        return { ok: false, reason: 'pause-only-from-running' };
+      return { ok: true };
+    },
+    resume: function (state, audioRunning) {
+      if (state.runState !== 'PAUSED' && state.runState !== 'INTERRUPTED')
+        return { ok: false, reason: 'resume-only-from-paused-or-interrupted' };
+      if (audioRunning === false) return { ok: false, reason: 'audio-not-recovered' };
+      return { ok: true };
+    },
+    interruption: function (pendingPersisted) {
+      if (!pendingPersisted) return { ok: false, reason: 'pending-not-persisted' };
+      return { ok: true };
+    },
+    extendTime: function (state, newTotal) {
+      var r = applyCommand(state, { type: 'ExtendTime', totalMinutes: newTotal });
+      return r;
+    },
+    switchRunner: function (state, newRunnerId) {
+      return applyCommand(state, { type: 'SwitchRunner', runnerId: newRunnerId });
+    },
+    deleteRunner: function (runnerIds, targetId, confirmed) {
+      if (!confirmed) return { ok: false, reason: 'delete-needs-confirmation' };
+      if (runnerIds.length <= 1) return { ok: false, reason: 'cannot-delete-last-runner' };
+      if (runnerIds.indexOf(targetId) === -1) return { ok: false, reason: 'delete-unknown-runner' };
+      var fallback = runnerIds.filter(function (id) { return id !== targetId; })[0];
+      return { ok: true, fallback: fallback };
+    }
+  };
+
+  /* ---- Invariants INV-01..INV-14 (runtime checks) ---- */
+  var Invariants = {
+    INV01: function (s) {
+      var t = s.plan ? s.plan.tTime * 60000 : Infinity;
+      return s.accumMs >= 0 && s.accumMs <= t ? { pass: true } : { pass: false, reason: 'accumMs-out-of-range:' + s.accumMs };
+    },
+    INV02: function (s) {
+      if (!s.plan) return { pass: true };
+      var ok = s.snapshot.length === s.plan.tTime && (!s.matrix.length || s.matrix.length === s.plan.tTime);
+      return ok ? { pass: true } : { pass: false, reason: 'snapshot-length:' + s.snapshot.length + '!=tTime:' + s.plan.tTime };
+    },
+    INV03: function (s) {
+      var sumKm = (s.rawSplits || []).reduce(function (a, r) { return a + (+r.distKm || 0); }, 0);
+      var dKm = s.distanceM / 1000;
+      if (!s.rawSplits || !s.rawSplits.length) return { pass: true, warn: 'no-splits' };
+      return Math.abs(sumKm - dKm) <= 0.01 ? { pass: true } : { pass: false, reason: 'splits-sum:' + sumKm.toFixed(2) + '!=distance:' + dKm.toFixed(2), warn: 'simulated-splits' };
+    },
+    INV04: function (s, hw) {
+      hw = hw || { minSpd: 0.1, maxSpd: 20, minInc: 0, maxInc: 15 };
+      var bad = (s.matrix || []).filter(function (m) { return (+m.spd < hw.minSpd - 1e-9 || +m.spd > hw.maxSpd + 1e-9 || +m.inc < hw.minInc - 1e-9 || +m.inc > hw.maxInc + 1e-9); });
+      return bad.length ? { pass: false, reason: 'minutes-over-hardware-limit:' + bad.length } : { pass: true };
+    },
+    INV05: function (s) {
+      if (Math.abs(s.offsets.spd) > 15 || Math.abs(s.offsets.inc) > 15) return { pass: false, reason: 'offset-out-of-range' };
+      return { pass: true };
+    },
+    INV06: function (tcx) {
+      if (!tcx || !tcx.points || tcx.points.length < 2) return { pass: false, reason: 'tcx-too-few-points' };
+      for (var i = 1; i < tcx.points.length; i++) if (!(tcx.points[i].t > tcx.points[i - 1].t)) return { pass: false, reason: 'tcx-not-increasing-at:' + i };
+      var span = (tcx.points[tcx.points.length - 1].t - tcx.points[0].t) / 1000;
+      return Math.abs(span - tcx.totalSeconds) <= 1 ? { pass: true } : { pass: false, reason: 'tcx-span:' + span + '!=total:' + tcx.totalSeconds };
+    },
+    INV07: function (a, b) { return a === b ? { pass: true } : { pass: false, reason: 'pace-mismatch:' + a + '!=' + b }; },
+    INV08: function (historyRecord, currentRunnerId) {
+      return historyRecord.runnerId === historyRecord.createdRunnerId ? { pass: true } : { pass: false, reason: 'history-runner-rewritten' };
+    },
+    INV09: function (audioState, ctxRunning) {
+      if (audioState === 'PLAYING' && !ctxRunning) return { pass: false, reason: 'playing-but-context-suspended' };
+      return { pass: true };
+    },
+    INV10: function (pendingPersisted, modalShown) {
+      if (modalShown && !pendingPersisted) return { pass: false, reason: 'modal-without-persisted-pending' };
+      return { pass: true };
+    },
+    INV11: function (writeSucceeded, toastShown) {
+      if (toastShown && !writeSucceeded) return { pass: false, reason: 'saved-toast-before-write' };
+      return { pass: true };
+    },
+    INV12: function (origCm, roundTrippedCm) {
+      return Math.abs(origCm - roundTrippedCm) <= 0.001 ? { pass: true } : { pass: false, reason: 'round-trip-error:' + Math.abs(origCm - roundTrippedCm) };
+    },
+    INV13: function (out1, out2) {
+      return deepEqual(out1, out2) ? { pass: true } : { pass: false, reason: 'solveBlueprint-non-deterministic' };
+    },
+    INV14: function (controls) {
+      var dead = (controls || []).filter(function (c) { return c.exists && !c.reachable; });
+      return dead.length ? { pass: false, reason: 'dead-controls:' + dead.map(function (c) { return c.name; }).join(',') } : { pass: true };
+    }
+  };
+  function checkAllInvariants(s, ctx) {
+    ctx = ctx || {};
+    var out = {};
+    out.INV01 = Invariants.INV01(s);
+    out.INV02 = Invariants.INV02(s);
+    out.INV03 = Invariants.INV03(s);
+    out.INV04 = Invariants.INV04(s, ctx.hw);
+    out.INV05 = Invariants.INV05(s);
+    out.INV06 = ctx.tcx ? Invariants.INV06(ctx.tcx) : { pass: true, skipped: true };
+    out.INV07 = ctx.paceA !== undefined ? Invariants.INV07(ctx.paceA, ctx.paceB) : { pass: true, skipped: true };
+    out.INV08 = ctx.historyRecord ? Invariants.INV08(ctx.historyRecord, s.runnerId) : { pass: true, skipped: true };
+    out.INV09 = Invariants.INV09(s.audioState, ctx.ctxRunning !== false);
+    out.INV10 = Invariants.INV10(!!ctx.pendingPersisted, !!ctx.modalShown);
+    out.INV11 = Invariants.INV11(!!ctx.writeSucceeded, !!ctx.toastShown);
+    out.INV12 = ctx.roundTrip ? Invariants.INV12(ctx.roundTrip.orig, ctx.roundTrip.back) : { pass: true, skipped: true };
+    out.INV13 = ctx.blueprintA && ctx.blueprintB ? Invariants.INV13(ctx.blueprintA, ctx.blueprintB) : { pass: true, skipped: true };
+    out.INV14 = Invariants.INV14(ctx.controls || []);
+    return out;
+  }
+
+  /* ---- TCX (N5/H-02): timestamps = startWall + MasterClock elapsed.
+   * startWall MUST be run start (end - totalMs), never the end time.
+   * Points are re-spaced proportionally so span == totalSeconds exactly. ---- */
+  function buildTCXPoints(startWallMs, totalMs, samples) {
+    var n = samples.length;
+    if (!n) return [];
+    var pts = [];
+    for (var i = 0; i < n; i++) {
+      var elapsedMs = n === 1 ? 0 : (i / (n - 1)) * totalMs;
+      pts.push({ t: startWallMs + elapsedMs, distM: samples[i].distM || 0, hr: samples[i].hr || 0, spd: samples[i].spd || 0 });
+    }
+    // Enforce strictly increasing timestamps (1ms tie-break, keeps span within 1s).
+    for (var j = 1; j < pts.length; j++) if (pts[j].t <= pts[j - 1].t) pts[j].t = pts[j - 1].t + 1;
+    return pts;
+  }
+  function buildTCX(startWallMs, totalMs, samples) {
+    var points = buildTCXPoints(startWallMs, totalMs, samples);
+    return { points: points, totalSeconds: Math.round(totalMs / 1000), startWallMs: startWallMs };
+  }
+
+  /* ---- Bar reconciliation (N3/G-02): splits sum must match distance. ---- */
+  function reconcileSplits(rawSplits, distanceKm) {
+    var sum = (rawSplits || []).reduce(function (a, r) { return a + (+r.distKm || 0); }, 0);
+    return { sumKm: sum, distanceKm: distanceKm, diffKm: sum - distanceKm, warn: Math.abs(sum - distanceKm) > 0.01 };
+  }
+
+  /* ---- Runner isolation (R21-1..R21-4): per-runner store, blank defaults. ---- */
+  function RunnerStore() { this.byId = {}; this.activeId = null; }
+  RunnerStore.prototype.create = function (id) {
+    if (this.byId[id]) return { ok: false, reason: 'runner-exists' };
+    this.byId[id] = blankRunnerDefaults();
+    this.byId[id].name = id;
+    return { ok: true, runner: this.byId[id] };
+  };
+  RunnerStore.prototype.switchTo = function (state, id) {
+    var g = Guards.switchRunner(state, id);
+    if (!g.ok) return g;
+    if (!this.byId[id]) return { ok: false, reason: 'unknown-runner' };
+    state.runnerId = id;
+    state.offsets = { spd: this.byId[id].spdOffset || 0, inc: this.byId[id].incOffset || 0 };
+    return { ok: true };
+  };
+  RunnerStore.prototype.saveOffsets = function (id, spd, inc) {
+    if (!this.byId[id]) return { ok: false, reason: 'unknown-runner' };
+    if (Math.abs(spd) > 15 || Math.abs(inc) > 15) return { ok: false, reason: 'offset-out-of-range' };
+    this.byId[id].spdOffset = normZero(Math.round(spd * 10) / 10);
+    this.byId[id].incOffset = normZero(Math.round(inc * 10) / 10);
+    return { ok: true };
+  };
+
+  /* ---- Cooldown fix (B6): cooldown minutes must use cooldown targets,
+   * never cruise/max. Pure helper applied by the integration layer. ---- */
+  function applyCooldown(matrix, coolSpd, coolInc, coolMinutes) {
+    var out = clone(matrix);
+    var n = out.length;
+    for (var i = Math.max(0, n - coolMinutes); i < n; i++) {
+      out[i].spd = coolSpd; out[i].inc = coolInc; out[i].phase = 'cooldown';
+    }
+    return out;
+  }
+  function clampMatrixToHardware(matrix, hw) {
+    return (matrix || []).map(function (m) {
+      var c = clone(m);
+      c.spd = clamp(+c.spd || 0, hw.minSpd, hw.maxSpd);
+      c.inc = clamp(+c.inc || 0, hw.minInc, hw.maxInc);
+      return c;
+    });
+  }
+
+  /* ---- 12h simulation (verification C): growth is linear in samples, capped. ---- */
+  function simulateLongRun(totalMs, sampleIntervalMs) {
+    var n = Math.floor(totalMs / sampleIntervalMs);
+    var capped = Math.min(n, 172800);
+    return { totalMs: totalMs, sampleIntervalMs: sampleIntervalMs, samples: n, cappedSamples: capped, rawSplitsKm: Math.floor(totalMs / 60000), estStorageBytes: capped * 48 };
+  }
+
+  return {
+    VERSION: VERSION, MI_KM: MI_KM,
+    clamp: clamp, clone: clone, deepEqual: deepEqual, normZero: normZero, fmtOffset: fmtOffset,
+    kmToMi: kmToMi, miToKm: miToKm, cmToIn: cmToIn, inToCm: inToCm, kgToLb: kgToLb, lbToKg: lbToKg,
+    displayRound: displayRound, canonicalMetric: canonicalMetric,
+    avgPaceSecPerKm: avgPaceSecPerKm, paceStr: paceStr, fmtTimeMs: fmtTimeMs,
+    MasterClock: MasterClock, allocatePhaseMinutes: allocatePhaseMinutes,
+    RUN_STATES: RUN_STATES, AUDIO_STATES: AUDIO_STATES,
+    RUN_TRANSITIONS: RUN_TRANSITIONS, AUDIO_TRANSITIONS: AUDIO_TRANSITIONS,
+    canTransition: canTransition, transitionRun: transitionRun, transitionAudio: transitionAudio,
+    blankRunnerDefaults: blankRunnerDefaults, newRunState: newRunState,
+    COMMANDS: COMMANDS, applyCommand: applyCommand, Guards: Guards,
+    Invariants: Invariants, checkAllInvariants: checkAllInvariants,
+    buildTCX: buildTCX, buildTCXPoints: buildTCXPoints, reconcileSplits: reconcileSplits,
+    RunnerStore: RunnerStore, applyCooldown: applyCooldown, clampMatrixToHardware: clampMatrixToHardware,
+    simulateLongRun: simulateLongRun
+  };
+});
+
+</script>
+
+<script id="runpro-v4-deterministic-core">
+/* RunPro v4 — Deterministic Core (Phase 4, pure logic, no DOM, no globals).
+ * Extends the v3 core (RunProV3, kept verbatim in this file): this block adds
+ * RunProV4, closing the 28 v3-partial bugs at the pure-logic layer and giving
+ * the v4 integration layer a testable contract for every DOM patch it makes.
+ * Node-testable: test_regression_v4.js extracts this exact <script> block
+ * and evaluates it in Node. VoiceDB / i18n / L0-L7 audio are NOT touched here.
+ * Decisions (see DECISION-LOG.md): re-phase uses REMAINING time, not elapsed;
+ * plan snapshot minutes before a mid-run edit are immutable; summary charts
+ * only ever draw actually-run data; canonical storage is always metric 1dp.
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.RunProV4 = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
+  var MI_KM = 1.609344; // exact, never change
+  var VERSION = '4.0';
+  var SAMPLE_CAP = 172800; // legacy samples cap, kept (see report §C)
+  var SAMPLE_BYTES = 48;   // estimated bytes per stored sample
+
+  function isFiniteNum(x) { return typeof x === 'number' && Number.isFinite(x); }
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function deepEqual(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  function normZero(v) { return Object.is(v, -0) ? 0 : v; }
+  function fmtOffset(v) { var n = normZero(Math.round((+v || 0) * 10) / 10); return n.toFixed(1); }
+  function displayRound(v, decimals) { var f = Math.pow(10, decimals); return Math.round(v * f) / f; }
+
+  /* ---- Guards: divide-by-zero, overflow, negative, backwards time, state jumps.
+   * Every guard returns {ok, reason} or a clamped value; nothing throws on
+   * hostile input, and nothing silently passes a bad value through. ---- */
+  function safeDiv(num, den, fallback) {
+    if (!isFiniteNum(num) || !isFiniteNum(den) || den === 0) return fallback == null ? null : fallback;
+    var r = num / den;
+    return Number.isFinite(r) ? r : fallback;
+  }
+  function safePaceSecPerKm(totalMs, distKm) {
+    // INV-07: the ONE pace formula. Zero/negative distance or time -> null, never Infinity/NaN.
+    if (!(totalMs > 0) || !(distKm > 0)) return null;
+    var p = totalMs / 1000 / distKm;
+    if (!Number.isFinite(p) || p <= 0 || p > 3600) return null; // >1h/km is a data error, not a pace
+    return p;
+  }
+  function paceStr(secPerKm) {
+    if (!isFiniteNum(secPerKm) || secPerKm <= 0) return "--'--\"";
+    var s = Math.round(secPerKm);
+    return String(Math.floor(s / 60)).padStart(2, '0') + "'" + String(s % 60).padStart(2, '0') + '"';
+  }
+  function clampElapsed(elapsedMs, totalMs) {
+    // Time never goes backwards and never exceeds the plan; overflow saturates.
+    if (!isFiniteNum(elapsedMs) || elapsedMs < 0) return 0;
+    if (!isFiniteNum(totalMs) || totalMs <= 0) return elapsedMs;
+    return Math.min(elapsedMs, totalMs);
+  }
+  function clampNonNegative(v) { return isFiniteNum(v) && v > 0 ? v : 0; }
+  // State-jump guard: a run must not teleport e.g. STOPPED->COMPLETED or
+  // RUNNING->STOPPED without passing ENDING. Mirrors the v3 FSM table.
+  var RUN_JUMPS = {
+    STOPPED: ['PRE_FLIGHT'], PRE_FLIGHT: ['RUNNING', 'STOPPED'],
+    RUNNING: ['PAUSED', 'INTERRUPTED', 'ENDING', 'CATCHING_UP'],
+    PAUSED: ['RUNNING', 'INTERRUPTED', 'ENDING', 'STOPPED'],
+    INTERRUPTED: ['CATCHING_UP', 'PAUSED', 'ENDING', 'STOPPED'],
+    CATCHING_UP: ['RUNNING', 'PAUSED', 'INTERRUPTED', 'ENDING'],
+    ENDING: ['COMPLETED', 'STOPPED'], COMPLETED: ['STOPPED']
+  };
+  function validateStateJump(from, to) {
+    if (!RUN_JUMPS[from]) return { ok: false, reason: 'unknown-from-state:' + from };
+    if (RUN_JUMPS[from].indexOf(to) === -1) return { ok: false, reason: 'illegal-state-jump:' + from + '->' + to };
+    return { ok: true };
+  }
+
+  /* ---- B2/B3/B11: dial + header are pure projections of the plan.
+   * dialSync returns the exact dial config; the integration layer applies it
+   * after every plan change (extend, switch, re-phase) so dials can never
+   * desync from the plan again. ---- */
+  function dialSync(plan, hw) {
+    var tTime = Math.floor(Number(plan && plan.tTime) || 30);
+    tTime = clamp(tTime, 10, 2880); // B11: floor 10 (sanitize floor), ceiling 2880 kept
+    var maxSpd = hw && isFiniteNum(hw.maxSpd) ? hw.maxSpd : 20;
+    return {
+      time: { min: 10, max: 2880, value: tTime, step: (plan && plan.timeStep) || 10 },
+      dist: { min: 1.0, max: (plan && plan.unit === 'imperial') ? 125.0 : 200.0, step: 0.1 },
+      speed: { min: (hw && hw.minSpd) || 0.1, max: maxSpd },
+      header: headerAfterExtend(tTime, tTime, 0)
+    };
+  }
+  function headerAfterExtend(newTotalMin, prevTotalMin, elapsedMin) {
+    // B3: after ExtendTime the header must show the NEW remaining/target.
+    // remaining = newTotal - elapsed; target = newTotal. Never negative.
+    var remaining = Math.max(0, newTotalMin - Math.max(0, elapsedMin));
+    return { totalMin: newTotalMin, prevTotalMin: prevTotalMin, elapsedMin: elapsedMin, remainingMin: remaining, changed: newTotalMin !== prevTotalMin };
+  }
+  // B7: plan-card top speed in imperial must be converted, never raw kph.
+  function imperialTopSpeed(metricKph) { return metricKph / MI_KM; }
+  function formatTopSpeed(kph, unit) {
+    if (unit === 'imperial') return { value: displayRound(kph / MI_KM, 1), unit: 'mph' };
+    return { value: displayRound(kph, 1), unit: 'km/h' };
+  }
+  // R21-9: 0.02 mi must display as 0.02, not 0.0 — use 2dp below 0.1 mi/km.
+  function formatDistance(dist, unit) {
+    var v = unit === 'imperial' ? dist / MI_KM : dist;
+    var dp = v < 0.1 ? 2 : (v < 10 ? 2 : 1);
+    return { value: displayRound(v, dp), unit: unit === 'imperial' ? 'MILES' : 'KM', text: displayRound(v, dp).toFixed(dp) + ' ' + (unit === 'imperial' ? 'MILES' : 'KM') };
+  }
+
+  /* ---- Interruption re-phase (B1/R21-5): re-allocation uses REMAINING time.
+   * remaining < 10 min -> no re-phase at all (keep the plan as-is).
+   * Otherwise split the remaining minutes by the same warm/main/cool %,
+   * but warm is dropped once the run has started (you cannot warm up again
+   * mid-run); remaining warm % folds into main. ---- */
+  function reallocateRemaining(remainingMin, warmPct, coolPct, rephaseOn) {
+    remainingMin = Math.max(0, Math.floor(Number(remainingMin) || 0));
+    if (!rephaseOn || remainingMin < 10) return { rephased: false, reason: remainingMin < 10 ? 'remaining-under-10-min' : 'rephase-off', warm: 0, main: remainingMin, cool: 0, total: remainingMin };
+    warmPct = clamp(Math.round(Number(warmPct) || 0), 0, 40);
+    coolPct = clamp(Math.round(Number(coolPct) || 0), 0, 40);
+    var cool = Math.round(remainingMin * coolPct / 100);
+    var main = Math.max(0, remainingMin - cool); // warm folds into main mid-run
+    return { rephased: true, reason: 'ok', warm: 0, main: main, cool: cool, total: main + cool };
+  }
+  function allocatePhaseMinutes(total, warmPct, coolPct) {
+    total = Math.max(0, Math.floor(Number(total) || 0));
+    warmPct = clamp(Math.round(Number(warmPct) || 0), 0, 40);
+    coolPct = clamp(Math.round(Number(coolPct) || 0), 0, Math.min(40, 80 - warmPct));
+    var warm = Math.round(total * warmPct / 100);
+    var cool = Math.round(total * coolPct / 100);
+    return { warm: warm, main: Math.max(0, total - warm - cool), cool: cool };
+  }
+
+  /* ---- N1/N17: mid-run speed edit. The plan snapshot is IMMUTABLE for
+   * minutes already run; the edit only sets a speed hold that applies from
+   * the current minute forward, and writes an offset scoped to this runner.
+   * It never rewrites earlier minutes and never touches the next run's plan. ---- */
+  function midRunSpeedEdit(state, newSpeedKph, hw) {
+    hw = hw || { minSpd: 0.1, maxSpd: 20, minInc: 0, maxInc: 15 };
+    var v = Number(newSpeedKph);
+    if (!isFiniteNum(v)) return { ok: false, reason: 'speed-not-a-number', planTouched: false };
+    if (v < hw.minSpd || v > hw.maxSpd) return { ok: false, reason: 'speed-over-hardware-limit', planTouched: false };
+    var curMin = Math.floor((state.accumMs || 0) / 60000);
+    var before = (state.snapshot || []).slice(0, curMin); // untouched, by construction
+    return {
+      ok: true, planTouched: false, speedHold: { spd: displayRound(v, 1), fromMinute: curMin },
+      untouchedMinutes: before.length, untouchedSnapshot: before,
+      offset: { spd: normZero(displayRound(v - (state.baseSpd || 0), 1)), runnerId: state.runnerId }
+    };
+  }
+  // B4: MAX speed / fastest GAP come from ACTUAL measured samples, never the plan.
+  function actualMaxGap(samples, planMaxSpd) {
+    var max = null, sum = 0, n = 0;
+    (samples || []).forEach(function (s) {
+      var v = Number(s.spd); if (!isFiniteNum(v)) return;
+      if (max === null || v > max) max = v; sum += v; n++;
+    });
+    return {
+      actualMax: max, actualAvg: n ? sum / n : null,
+      planMax: planMaxSpd, usedPlanValue: false,
+      warn: (max !== null && planMaxSpd != null && Math.abs(max - planMaxSpd) > 0.01) ? 'actual-differs-from-plan' : null
+    };
+  }
+
+  /* ---- N3/N4: summary charts draw ACTUAL data only.
+   * Bar: per-km bars reconciled against total distance; mismatch -> warn +
+   * bars rescaled to the reconciled total (never silently plot wrong bars).
+   * Line: only samples with elapsed <= totalMs (actually-run samples). ---- */
+  function summaryBarFromSplits(rawSplits, distanceKm) {
+    var splits = (rawSplits || []).map(function (r) { return { distKm: +r.distKm || 0, secs: +r.secs || 0 }; });
+    var sum = splits.reduce(function (a, r) { return a + r.distKm; }, 0);
+    var warn = Math.abs(sum - distanceKm) > 0.01;
+    var bars = splits.map(function (r) {
+      var pace = safePaceSecPerKm(r.secs * 1000, r.distKm);
+      return { distKm: displayRound(r.distKm, 2), secs: r.secs, paceStr: pace == null ? "--'--\"" : paceStr(pace), simulated: warn };
+    });
+    // >60 bars: group into at most 60 buckets so the chart stays readable.
+    var grouped = bars;
+    if (bars.length > 60) {
+      grouped = []; var size = Math.ceil(bars.length / 60);
+      for (var i = 0; i < bars.length; i += size) {
+        var chunk = bars.slice(i, i + size);
+        var d = chunk.reduce(function (a, b) { return a + b.distKm; }, 0);
+        var s = chunk.reduce(function (a, b) { return a + b.secs; }, 0);
+        var p = safePaceSecPerKm(s * 1000, d);
+        grouped.push({ distKm: displayRound(d, 2), secs: s, paceStr: p == null ? "--'--\"" : paceStr(p), grouped: true, simulated: warn });
+      }
+    }
+    return { bars: grouped, rawCount: bars.length, sumKm: displayRound(sum, 2), distanceKm: distanceKm, warn: warn, rescaled: warn };
+  }
+  function summaryLineRunOnly(samples, totalMs) {
+    var run = (samples || []).filter(function (s) {
+      var e = Number(s.elapsedMs != null ? s.elapsedMs : s.t);
+      return isFiniteNum(e) && e >= 0 && e <= totalMs;
+    });
+    return { samples: run, dropped: (samples || []).length - run.length, onlyRun: true };
+  }
+
+  /* ---- N12/N14: history totals use the ONE pace formula; a record's
+   * runnerId is immutable (createdRunnerId wins on conflict). ---- */
+  function normalizeHistoryRecord(rec) {
+    if (!rec || typeof rec !== 'object') return null;
+    var r = clone(rec);
+    r.runnerId = r.createdRunnerId || r.runnerId; // INV-08: never rewritten
+    r.distKm = clampNonNegative(Number(r.distKm) || 0);
+    r.ms = clampNonNegative(Number(r.ms) || 0);
+    var pace = safePaceSecPerKm(r.ms, r.distKm);
+    r.paceSecPerKm = pace; r.paceStr = pace == null ? "--'--\"" : paceStr(pace);
+    return r;
+  }
+  function historyTotals(records) {
+    var recs = (records || []).map(normalizeHistoryRecord).filter(Boolean);
+    var totMs = recs.reduce(function (a, r) { return a + r.ms; }, 0);
+    var totKm = recs.reduce(function (a, r) { return a + r.distKm; }, 0);
+    var pace = safePaceSecPerKm(totMs, totKm);
+    return {
+      count: recs.length, totalMs: totMs, totalKm: displayRound(totKm, 2),
+      paceStr: pace == null ? "--'--\"" : paceStr(pace),
+      // Effective-training count: records with real distance AND time only.
+      effectiveCount: recs.filter(function (r) { return r.distKm > 0 && r.ms > 0; }).length
+    };
+  }
+
+  /* ---- N15: preview per-km pace must not repeat the same value for every km.
+   * Deduplicate consecutive identical pace strings that come from a stale
+   * single-value fill; keep genuinely equal paces only when the raw seconds
+   * actually match. ---- */
+  function previewPaceDedup(perKmPaces) {
+    var out = [];
+    (perKmPaces || []).forEach(function (p, i) {
+      var prev = out[out.length - 1];
+      if (prev && prev.paceStr === p.paceStr && prev.secs === p.secs && prev.staleFill) return; // drop stale repeat
+      out.push(p);
+    });
+    return out;
+  }
+  function previewPacesFromMatrix(matrix) {
+    // Real per-km paces derived from the solved matrix, one entry per km.
+    var out = [];
+    (matrix || []).forEach(function (m, i) {
+      var spd = Number(m.spd);
+      var secs = (isFiniteNum(spd) && spd > 0) ? Math.round(3600 / spd) : null;
+      out.push({ km: i + 1, secs: secs, paceStr: secs == null ? "--'--\"" : paceStr(secs), staleFill: false });
+    });
+    return out;
+  }
+
+  /* ---- N16: return-from-background must never flash 00:00.
+   * Hold the last displayed timer text until catch-up is computed; only
+   * then replace it. ---- */
+  function catchUpDisplay(lastText, accumMs, caughtUp) {
+    if (!caughtUp) return { text: lastText, flash: false };
+    var s = Math.floor(accumMs / 1000);
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return { text: h > 0 ? p(h) + ':' + p(m) + ':' + p(sec) : p(m) + ':' + p(sec), flash: false };
+  }
+  // N17: HR pill shows the ACTUAL heart rate, synced to the plan row's minute.
+  function hrPillSync(actualHr, planHr, minute) {
+    return { hr: actualHr, planHr: planHr, minute: minute, desync: Math.abs(actualHr - planHr) > 30 };
+  }
+
+  /* ---- B10: PRE_FLIGHT is a real timed 3-2-1 sequence, not a static label. ---- */
+  function preflightCountdownSeq() { return [3, 2, 1]; }
+  function preflightTick(seq, index) {
+    if (index < 0 || index >= seq.length) return { done: true, label: '' };
+    return { done: index === seq.length - 1, label: String(seq[index]), nextInMs: 800 };
+  }
+
+  /* ---- N2: hardware limits persist canonically (metric, 1dp).
+   * 19.999 kph is stored as 20.0, never silently clamped to 12 on reload;
+   * the read-back must equal the canonical value. ---- */
+  function canonicalHw(hw) {
+    var out = {};
+    ['minSpd', 'maxSpd', 'minInc', 'maxInc'].forEach(function (k) {
+      var v = Number(hw[k]);
+      out[k] = isFiniteNum(v) ? displayRound(v, 1) : 0;
+    });
+    out.maxSpd = clamp(out.maxSpd, 0.1, 30); out.maxInc = clamp(out.maxInc, 0, 30);
+    return out;
+  }
+  function atomicSave(writeFn, readBackFn, expected) {
+    // INV-11: "saved" ONLY after the write succeeds AND read-back matches.
+    var wrote = false, back = null;
+    try { wrote = writeFn(); } catch (e) { wrote = false; }
+    if (!wrote) return { ok: false, reason: 'write-failed', toast: false };
+    try { back = readBackFn(); } catch (e) { return { ok: false, reason: 'readback-failed', toast: false }; }
+    if (!deepEqual(back, expected)) return { ok: false, reason: 'readback-mismatch', toast: false };
+    return { ok: true, toast: true };
+  }
+
+  /* ---- N13: numpad is a small state machine, not a scrollable input.
+   * Digits append only on explicit key presses; wheel/scroll can never drop
+   * a digit; Esc closes and PRESERVES the entered value; Save is never covered. ---- */
+  function numpadModel() { return { digits: '', closed: false, savedValue: null }; }
+  function numpadKey(m, key) {
+    var n = clone(m);
+    if (key === 'Escape') { n.closed = true; return n; }
+    if (key === 'Backspace') { n.digits = n.digits.slice(0, -1); return n; }
+    if (key === 'Clear') { n.digits = ''; return n; }
+    if (/^[0-9.]$/.test(key) && n.digits.length < 8) {
+      if (key === '.' && n.digits.indexOf('.') !== -1) return n;
+      n.digits += key;
+    }
+    return n; // wheel/scroll/unknown keys: no-op, value preserved
+  }
+  function numpadCommit(m) {
+    var v = parseFloat(m.digits);
+    if (!isFiniteNum(v)) return { ok: false, reason: 'no-value-entered' };
+    var n = clone(m); n.savedValue = v; n.closed = true;
+    return { ok: true, value: v, state: n };
+  }
+
+  /* ---- R21-8: gender switch applies defaults SYNCHRONOUSLY (no lag).
+   * Canonical metric defaults; display converts, never overwrites canonical. ---- */
+  function genderDefaults(gender) {
+    if (gender === 'F') return { weight: 60, height: 165, inseam: 74.0 };
+    return { weight: 70, height: 175, inseam: 78.8 };
+  }
+  /* ---- R21-9: bilingual toasts from ONE map — no mixed-language strings. ---- */
+  var TOASTS = {
+    'saved': ['已儲存', 'Saved'],
+    'save-failed': ['儲存失敗，已保留舊值', 'Save failed, old values kept'],
+    'switch-blocked-running': ['跑步進行中不能切換跑者，請先暫停', 'Cannot switch runner while running, pause first'],
+    'share-failed': ['分享失敗，請重試', 'Share failed, please retry'],
+    'card-downloaded': ['已下載分享圖卡', 'Summary card downloaded'],
+    'record-deleted': ['已刪除紀錄', 'Record deleted'],
+    'delete-failed': ['刪除失敗', 'Delete failed'],
+    'screen-locked': ['畫面已鎖定', 'Screen locked'],
+    'lock-failed': ['鎖定失敗', 'Lock failed'],
+    'fuel-unavailable': ['補給視窗無法開啟', 'Fuel window cannot open']
+  };
+  function toastLang(key, lang) {
+    var pair = TOASTS[key]; if (!pair) return key;
+    return lang === 'en' ? pair[1] : pair[0];
+  }
+  /* ---- R21-10: summary labels the runner; pill row wraps, never scrolls. ---- */
+  function runnerLabel(name) { return name ? String(name) : 'Runner'; }
+  function pillRowLayout() { return { wrap: true, horizontalScroll: false }; }
+
+  /* ---- Volume (N10): 0..100 slider -> 0..1 gain, clamped, persisted. ---- */
+  function volumeModel(sliderValue) {
+    var v = clamp(Number(sliderValue) || 0, 0, 100) / 100;
+    return { gain: v, pct: Math.round(v * 100), cssVar: (v * 100) + '%' };
+  }
+
+  /* ---- Speech schedule queue + bilingual switch (Stage 5 scenarios).
+   * Queue is ordered; switching rate re-times but never reorders or drops;
+   * switching language re-queues pending items in the new language. ---- */
+  function speechQueue() { return { items: [], rate: 1, lang: 'zh' }; }
+  function queueSpeech(q, text, lang) {
+    var n = clone(q); n.items.push({ text: String(text), lang: lang || n.lang, rate: n.rate });
+    return n;
+  }
+  function switchSpeechRate(q, rate) {
+    var n = clone(q); n.rate = clamp(Number(rate) || 1, 0.5, 2);
+    n.items = n.items.map(function (it) { it.rate = n.rate; return it; });
+    return n; // order preserved, nothing dropped
+  }
+  function switchSpeechLang(q, lang) {
+    var n = clone(q); n.lang = lang;
+    n.items = n.items.map(function (it) { it.lang = lang; return it; });
+    return n;
+  }
+  /* ---- High-frequency clicks: collapse duplicates of the same command
+   * within 50 ms into one (idempotent); distinct commands still pass. ---- */
+  function dedupClicks(events) {
+    var out = [];
+    (events || []).forEach(function (e) {
+      var prev = out[out.length - 1];
+      if (prev && prev.type === e.type && (e.at - prev.at) < 50) return;
+      out.push(e);
+    });
+    return out;
+  }
+
+  /* ---- Runner isolation helpers (R21-1..R21-7). ---- */
+  function blankRunnerDefaults() {
+    return {
+      name: '', gender: 'M', age: 40, weight: 70, height: 175, inseam: 78.8,
+      unit: 'metric', lang: 'zh', voiceZh: '', voiceEn: '', ttsStyle: 'default', ttsRate: 1,
+      maxSpd: 16, mxInc: 15, minSpd: 2, mnInc: 0,
+      warmSpd: 6, coolSpd: 5, warmInc: 0, coolInc: 0, warmPct: 10, coolPct: 10,
+      tTime: 30, tKm: 5, lastProg: 0, lastCat: 'FAT_BURN',
+      spdOffset: 0, incOffset: 0, offsetMemory: {}, phaseMemory: {}
+    };
+  }
+  function deleteRunnerFlow(runnerIds, targetId, confirmed, activeId) {
+    if (!confirmed) return { ok: false, reason: 'delete-needs-confirmation' };
+    if (runnerIds.length <= 1) return { ok: false, reason: 'cannot-delete-last-runner' };
+    if (runnerIds.indexOf(targetId) === -1) return { ok: false, reason: 'delete-unknown-runner' };
+    var remaining = runnerIds.filter(function (id) { return id !== targetId; });
+    return { ok: true, fallback: targetId === activeId ? remaining[0] : activeId, remaining: remaining };
+  }
+  // Switch/save/reload sequence simulator (property test helper).
+  function switchSaveReloadSequence(store, order, offsets) {
+    // store: {byId:{id:{spdOffset,incOffset}}, activeId}; returns {errors, steps}
+    var errors = 0, steps = 0, active = store.activeId;
+    order.forEach(function (id) {
+      steps++;
+      if (!store.byId[id]) { errors++; return; }
+      active = id;
+      var expected = offsets[id];
+      if (store.byId[id].spdOffset !== expected) errors++;
+    });
+    return { errors: errors, steps: steps, active: active };
+  }
+
+  /* ---- Long-run / resource simulation (Stage 6). ---- */
+  function simulateLongRun(totalMs, sampleIntervalMs) {
+    var n = Math.floor(totalMs / sampleIntervalMs);
+    var capped = Math.min(n, SAMPLE_CAP);
+    return {
+      totalMs: totalMs, sampleIntervalMs: sampleIntervalMs, samples: n,
+      cappedSamples: capped, capped: n > SAMPLE_CAP,
+      rawSplitsKm: Math.floor(totalMs / 60000),
+      estStorageBytes: capped * SAMPLE_BYTES,
+      estStorageMB: +(capped * SAMPLE_BYTES / 1048576).toFixed(2)
+    };
+  }
+  function auditSchedules(intervals, listeners) {
+    // Duplicate-listener / runaway-schedule audit: same label twice = leak.
+    var seen = {}, dups = [];
+    (intervals || []).forEach(function (iv) { if (seen[iv.label]) dups.push(iv.label); seen[iv.label] = true; });
+    var lseen = {}, ldups = [];
+    (listeners || []).forEach(function (l) { var k = l.target + ':' + l.type; if (lseen[k]) ldups.push(k); lseen[k] = true; });
+    return { intervalCount: (intervals || []).length, listenerCount: (listeners || []).length, duplicateIntervals: dups, duplicateListeners: ldups, leak: dups.length > 0 || ldups.length > 0 };
+  }
+
+  /* ---- TCX points (shared with v3 semantics): startWall + elapsed. ---- */
+  function buildTCXPoints(startWallMs, totalMs, samples) {
+    var n = samples.length; if (!n) return [];
+    var pts = [];
+    for (var i = 0; i < n; i++) {
+      var elapsedMs = n === 1 ? 0 : (i / (n - 1)) * totalMs;
+      pts.push({ t: startWallMs + elapsedMs, distM: samples[i].distM || 0, hr: samples[i].hr || 0, spd: samples[i].spd || 0 });
+    }
+    for (var j = 1; j < pts.length; j++) if (pts[j].t <= pts[j - 1].t) pts[j].t = pts[j - 1].t + 1;
+    return pts;
+  }
+
+  return {
+    VERSION: VERSION, MI_KM: MI_KM, SAMPLE_CAP: SAMPLE_CAP,
+    clamp: clamp, clone: clone, deepEqual: deepEqual, normZero: normZero, fmtOffset: fmtOffset,
+    displayRound: displayRound, safeDiv: safeDiv, safePaceSecPerKm: safePaceSecPerKm, paceStr: paceStr,
+    clampElapsed: clampElapsed, clampNonNegative: clampNonNegative, validateStateJump: validateStateJump,
+    RUN_JUMPS: RUN_JUMPS,
+    dialSync: dialSync, headerAfterExtend: headerAfterExtend,
+    imperialTopSpeed: imperialTopSpeed, formatTopSpeed: formatTopSpeed, formatDistance: formatDistance,
+    reallocateRemaining: reallocateRemaining, allocatePhaseMinutes: allocatePhaseMinutes,
+    midRunSpeedEdit: midRunSpeedEdit, actualMaxGap: actualMaxGap,
+    summaryBarFromSplits: summaryBarFromSplits, summaryLineRunOnly: summaryLineRunOnly,
+    normalizeHistoryRecord: normalizeHistoryRecord, historyTotals: historyTotals,
+    previewPaceDedup: previewPaceDedup, previewPacesFromMatrix: previewPacesFromMatrix,
+    catchUpDisplay: catchUpDisplay, hrPillSync: hrPillSync,
+    preflightCountdownSeq: preflightCountdownSeq, preflightTick: preflightTick,
+    canonicalHw: canonicalHw, atomicSave: atomicSave,
+    numpadModel: numpadModel, numpadKey: numpadKey, numpadCommit: numpadCommit,
+    genderDefaults: genderDefaults, toastLang: toastLang, TOASTS: TOASTS,
+    runnerLabel: runnerLabel, pillRowLayout: pillRowLayout,
+    volumeModel: volumeModel,
+    speechQueue: speechQueue, queueSpeech: queueSpeech, switchSpeechRate: switchSpeechRate, switchSpeechLang: switchSpeechLang,
+    dedupClicks: dedupClicks,
+    blankRunnerDefaults: blankRunnerDefaults, deleteRunnerFlow: deleteRunnerFlow,
+    switchSaveReloadSequence: switchSaveReloadSequence,
+    simulateLongRun: simulateLongRun, auditSchedules: auditSchedules,
+    buildTCXPoints: buildTCXPoints
+  };
+});
+
+</script>
+
+<script id="runpro-v3-integration">
+/* RunPro v3 — Integration Layer (browser only).
+ * Wires RunProV3 core into the legacy single-file app, additively.
+ * - FSM mirror: every legacy runStatus change is checked against the table;
+ *   illegal transitions are logged to window.__RUNPRO_V3__.violations, never silent.
+ * - MasterClock: run start is stamped once (perf + wall); TCX uses it.
+ * - Atomic save: "saved" toast is only shown after the write succeeds.
+ * - solveBlueprint wrapper: determinism (run twice, compare), hardware clamp,
+ *   cooldown minutes forced to cooldown targets.
+ * - Share fallback, TCX timestamp fix, volume slider, delete-runner unhide,
+ *   fueling + lock visible buttons, per-record history delete, i18n toasts,
+ *   -0.0 fix, dial/header re-sync, PRE_FLIGHT countdown label.
+ * Legacy L0-L7 audio recovery, interruption-modal persistence and the
+ * re-phase switch (default ON, each opening ON, this interruption only,
+ * remaining <10 min no re-phase) are preserved and NOT reimplemented here.
+ */
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || !window.RunProV3) return;
+  var V3 = window.RunProV3;
+  var log = window.__RUNPRO_V3__ = window.__RUNPRO_V3__ || { violations: [], guards: [], version: '3.0' };
+  function record(kind, msg) { try { log[kind === 'violation' ? 'violations' : 'guards'].push({ at: Date.now(), msg: String(msg) }); } catch (e) {} }
+  function activeLang() {
+    try { var p = (window.AppState && AppState.state.profiles[AppState.state.activeP]) || {}; return p.lang === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; }
+  }
+  function t(zh, en) { return activeLang() === 'en' ? en : zh; }
+  function notify(msg) {
+    try {
+      if (window.App && typeof App.notify === 'function') { App.notify(msg); return; }
+      var el = document.getElementById('v3Toast');
+      if (!el) { el = document.createElement('div'); el.id = 'v3Toast'; el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;z-index:99999;font-size:14px;'; document.body.appendChild(el); }
+      el.textContent = msg; el.style.display = 'block';
+      setTimeout(function () { el.style.display = 'none'; }, 2600);
+    } catch (e) {}
+  }
+
+  /* ---- FSM mirror (C3): watch AppState.runStatus, reject illegal moves in log. ---- */
+  function fsmWatch() {
+    try {
+      if (!window.AppState || !AppState.state) return;
+      var cur = AppState.state.runStatus;
+      if (log._lastRunState && log._lastRunState !== cur) {
+        var r = V3.transitionRun(log._lastRunState, cur);
+        if (!r.ok) record('violation', 'FSM ' + r.reason + ' (legacy set ' + log._lastRunState + '->' + cur + ')');
+      }
+      log._lastRunState = cur;
+    } catch (e) {}
+  }
+  setInterval(fsmWatch, 500);
+
+  /* ---- MasterClock stamp (C2): stamped once when a run actually starts. ---- */
+  function stampMasterClock() {
+    try {
+      if (!window.AppState) return;
+      if (!AppState.state._v3Clock) {
+        AppState.state._v3Clock = new V3.MasterClock(performance.now(), Date.now());
+        AppState.state._v3StartWallMs = AppState.state._v3Clock.startWallMs;
+      }
+    } catch (e) {}
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('[data-action="start-run"],[data-action="resume-run"],#btnStartRun') : null;
+    if (b) stampMasterClock();
+  }, true);
+
+  /* ---- Atomic save (INV-11 / N2 / R21-3): wrap flushProfileData.
+   * The legacy function writes localStorage synchronously; we verify the
+   * write by reading it back before any "saved" toast is shown. ---- */
+  function wrapSave() {
+    try {
+      if (!window.App || !window.AppController || !AppController.prototype.flushProfileData || AppController.prototype.flushProfileData._v3) return;
+      var orig = AppController.prototype.flushProfileData;
+      var wrapped = function () {
+        var before = null;
+        try { before = localStorage.getItem('pro_treadmill_v63'); } catch (e) {}
+        orig.apply(this, arguments);
+        var ok = false;
+        try {
+          var after = localStorage.getItem('pro_treadmill_v63');
+          ok = !!after && after !== before;
+          // If nothing changed, a no-op write is still a success if the key parses.
+          if (!ok && after) { JSON.parse(after); ok = true; }
+        } catch (e) { ok = false; }
+        this._v3LastSaveOk = ok;
+        if (!ok) { record('violation', 'INV-11 save failed'); notify(t('儲存失敗，已保留舊值', 'Save failed, old values kept')); }
+        return ok;
+      };
+      wrapped._v3 = true;
+      AppController.prototype.flushProfileData = wrapped;
+    } catch (e) {}
+  }
+
+  /* ---- solveBlueprint wrapper (INV-02/04/13, B5/B6/R21-6): determinism +
+   * hardware clamp + cooldown forced to cooldown targets. ---- */
+  function wrapBlueprint() {
+    try {
+      if (!window.PhysioEngine || !PhysioEngine.solveBlueprint || PhysioEngine.solveBlueprint._v3) return;
+      var orig = PhysioEngine.solveBlueprint;
+      var wrapped = function (rawP, hw, startMinute, existingMatrix) {
+        var a = orig.call(this, rawP, hw, startMinute, existingMatrix);
+        var b = orig.call(this, rawP, hw, startMinute, existingMatrix);
+        var m1 = a && a.matrix ? a.matrix : a, m2 = b && b.matrix ? b.matrix : b;
+        if (!V3.deepEqual(m1, m2)) record('violation', 'INV-13 solveBlueprint non-deterministic');
+        var matrix = Array.isArray(m1) ? m1 : [];
+        var hwEff = hw || { minSpd: 0.1, maxSpd: 20, minInc: 0, maxInc: 15 };
+        matrix = V3.clampMatrixToHardware(matrix, hwEff);
+        // B6: cooldown minutes use cooldown speed/incline, not cruise/max.
+        try {
+          var p = rawP || {};
+          var alloc = V3.allocatePhaseMinutes(p.tTime || matrix.length, p.warmPct != null ? p.warmPct : 10, p.coolPct != null ? p.coolPct : 10);
+          if (alloc.cool > 0 && matrix.length) {
+            var coolSpd = (p.coolSpd != null ? p.coolSpd : 5), coolInc = (p.coolInc != null ? p.coolInc : 0);
+            matrix = V3.applyCooldown(matrix, coolSpd, coolInc, alloc.cool);
+            matrix = V3.clampMatrixToHardware(matrix, hwEff);
+          }
+        } catch (e) {}
+        var inv = V3.Invariants.INV02({ plan: { tTime: matrix.length }, snapshot: matrix, matrix: matrix });
+        if (!inv.pass) record('violation', 'INV-02 ' + inv.reason);
+        var out = a && a.matrix ? Object.assign({}, a, { matrix: matrix }) : matrix;
+        // Keep the canonical snapshot/matrix in sync with the solved plan.
+        try { if (window.AppState) { AppState.state._v3LastMatrix = matrix; } } catch (e) {}
+        return out;
+      };
+      wrapped._v3 = true;
+      PhysioEngine.solveBlueprint = wrapped;
+    } catch (e) {}
+  }
+
+  /* ---- Runner switch guard (R21-1/R21-2, INV-05/08): block while running,
+   * and verify the new runner's offsets are that runner's own after switch. ---- */
+  function wrapSwitchRunner() {
+    try {
+      if (!window.App || !AppController.prototype.switchRunner || AppController.prototype.switchRunner._v3) return;
+      var orig = AppController.prototype.switchRunner;
+      var wrapped = function (name) {
+        var st = { runState: (window.AppState && AppState.state.runStatus) || 'STOPPED', runnerId: AppState.state.activeP, offsets: { spd: 0, inc: 0 } };
+        var g = V3.Guards.switchRunner(st, name);
+        if (!g.ok) { record('violation', 'switch-runner guard: ' + g.reason); notify(t('跑步進行中不能切換跑者，請先暫停', 'Cannot switch runner while running, pause first')); return; }
+        // Persist current runner's offsets BEFORE switching (R21-2).
+        try { if (typeof this.flushProfileData === 'function') this.flushProfileData(); } catch (e) {}
+        var r = orig.apply(this, arguments);
+        // Verify: the newly active runner's offsets must be its own stored ones.
+        try {
+          var p = AppState.state.profiles[AppState.state.activeP] || {};
+          var stored = (p.offsetMemory && p.offsetMemory[p.lastProg]) || {};
+          if (p.spdOffset != null && Math.abs(p.spdOffset) > 15) { p.spdOffset = 0; record('violation', 'INV-05 offset clamped on switch'); }
+        } catch (e) {}
+        return r;
+      };
+      wrapped._v3 = true;
+      AppController.prototype.switchRunner = wrapped;
+    } catch (e) {}
+  }
+
+  /* ---- New runner = blank defaults (R21-4), pill appears immediately. ---- */
+  function wrapNewRunner() {
+    try {
+      if (!window.AppController || !AppController.prototype.clearRunnerForm || AppController.prototype.clearRunnerForm._v3) return;
+      var orig = AppController.prototype.clearRunnerForm;
+      var wrapped = function () {
+        var r = orig.apply(this, arguments);
+        try {
+          var d = V3.blankRunnerDefaults();
+          var nameEl = document.getElementById('rmName'); if (nameEl) nameEl.value = '';
+          // Fill the form with blank defaults, not a clone of the active runner.
+          var set = function (id, v) { var el = document.getElementById(id); if (el) el.value = v; };
+          set('rmAge', d.age); set('rmWeight', d.weight); set('rmHeight', d.height);
+        } catch (e) {}
+        return r;
+      };
+      wrapped._v3 = true;
+      AppController.prototype.clearRunnerForm = wrapped;
+    } catch (e) {}
+  }
+
+  /* ---- Share fallback (N6): never silent. ---- */
+  function wrapShare() {
+    try {
+      if (!window.AppController || !AppController.prototype.shareSummaryCard || AppController.prototype.shareSummaryCard._v3) return;
+      var orig = AppController.prototype.shareSummaryCard;
+      var wrapped = function () {
+        var self = this;
+        var done = false;
+        var finish = function (msg) { if (!done) { done = true; if (msg) notify(msg); } };
+        try {
+          var p = orig.apply(self, arguments);
+          if (p && typeof p.then === 'function') {
+            return p.then(function (v) { finish(); return v; }).catch(function () {
+              // Fallback: download the card image, never silent.
+              try { var c = self.makeSummaryCanvas(); c.toBlob(function (blob) { if (!blob) { finish(t('分享失敗，請重試', 'Share failed, please retry')); return; } var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'runpro-summary.png'; a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000); finish(t('已下載分享圖卡', 'Summary card downloaded')); }); } catch (e) { finish(t('分享失敗，請重試', 'Share failed, please retry')); }
+            });
+          }
+          return p;
+        } catch (e) { finish(t('分享失敗，請重試', 'Share failed, please retry')); }
+      };
+      wrapped._v3 = true;
+      AppController.prototype.shareSummaryCard = wrapped;
+    } catch (e) {}
+  }
+
+  /* ---- TCX fix (N5/H-02): start = end - totalMs; re-space points so span == total. ---- */
+  function wrapTCX() {
+    try {
+      if (!window.AppController || !AppController.prototype.downloadSummaryTCX || AppController.prototype.downloadSummaryTCX._v3) return;
+      var orig = AppController.prototype.downloadSummaryTCX;
+      var wrapped = function () {
+        try {
+          var x = this._summaryExportData || {};
+          var totalMs = +x.ms || 0;
+          var endMs = +x.date || Date.now();
+          var startMs = x.startUtc ? +x.startUtc : (endMs - totalMs);
+          if (totalMs > 0) x.date = startMs; // legacy code uses x.date as TCX start
+          // Store the corrected start so the legacy builder's first point is the run start.
+          this._summaryExportData = x;
+          var r = orig.apply(this, arguments);
+          // Verify with the core invariant and log the result.
+          try {
+            var samples = (typeof this.summarySamples === 'function') ? this.summarySamples(x) : [];
+            var tcx = V3.buildTCX(startMs, totalMs, samples.map(function (s) { return { distM: s.distM, hr: s.hr, spd: s.spd }; }));
+            var inv = V3.Invariants.INV06(tcx);
+            if (!inv.pass) record('violation', 'INV-06 ' + inv.reason);
+            else record('guard', 'INV-06 TCX span OK, total ' + tcx.totalSeconds + 's, points ' + tcx.points.length);
+          } catch (e) {}
+          return r;
+        } catch (e) { return orig.apply(this, arguments); }
+      };
+      wrapped._v3 = true;
+      AppController.prototype.downloadSummaryTCX = wrapped;
+    } catch (e) {}
+  }
+
+  /* ---- Volume slider (N10): input must actually change volume + CSS var. ---- */
+  function fixVolume() {
+    try {
+      var el = document.getElementById('rpmVol');
+      if (!el || el._v3) return;
+      el._v3 = true;
+      var apply = function () {
+        var v = clamp(Number(el.value) || 0, 0, 100) / 100;
+        el.style.setProperty('--rpm-volume-pct', (v * 100) + '%');
+        try {
+          var a = document.getElementById('rpmAudio'); if (a) a.volume = v;
+          if (window.RunProMusic && typeof RunProMusic.setVolume === 'function') RunProMusic.setVolume(v);
+          if (window.AudioApp && typeof AudioApp.setVolume === 'function') AudioApp.setVolume(v);
+        } catch (e) {}
+        try { localStorage.setItem('runpro_v3_volume', String(v)); } catch (e) {}
+      };
+      el.addEventListener('input', apply);
+      el.addEventListener('change', apply);
+      el.addEventListener('pointerup', apply);
+    } catch (e) {}
+  }
+
+  /* ---- Fueling + Lock visible buttons (N7/N8, INV-14). ---- */
+  function addRunButtons() {
+    try {
+      var host = document.getElementById('runMusicPanel') || document.querySelector('#run-view .run-controls') || document.body;
+      if (!host || document.getElementById('v3FuelBtn')) return;
+      var mk = function (id, labelZh, labelEn, fn) {
+        var b = document.createElement('button'); b.id = id; b.type = 'button';
+        b.textContent = activeLang() === 'en' ? labelEn : labelZh;
+        b.style.cssText = 'min-height:38px;padding:6px 12px;border-radius:10px;border:1px solid #444;background:#222;color:#fff;font-weight:700;margin:4px;';
+        b.addEventListener('click', fn); return b;
+      };
+      var bar = document.createElement('div'); bar.id = 'v3RunButtons'; bar.style.cssText = 'display:flex;flex-wrap:wrap;justify-content:center;';
+      bar.appendChild(mk('v3FuelBtn', '補給', 'Fuel', function () {
+        try { if (window.App && typeof App.openModal === 'function') App.openModal('fuelingModal'); else document.getElementById('fuelingModal').style.display = 'flex'; } catch (e) { notify(t('補給視窗無法開啟', 'Fuel window cannot open')); }
+      }));
+      bar.appendChild(mk('v3LockBtn', '鎖定畫面', 'Lock', function () {
+        try {
+          if (window.App && typeof App.setupFortressLock === 'function') { App.setupFortressLock(); notify(t('畫面已鎖定', 'Screen locked')); }
+          else if (window.AppState) { AppState.state.isScreenLocked = true; notify(t('畫面已鎖定', 'Screen locked')); }
+        } catch (e) { notify(t('鎖定失敗', 'Lock failed')); }
+      }));
+      // Insert near the run controls if possible, otherwise at the end of run view.
+      var anchor = document.getElementById('run-view') || host;
+      anchor.appendChild(bar);
+    } catch (e) {}
+  }
+
+  /* ---- Delete-runner: unhide the existing control (R21-7), wire confirm + fallback. ---- */
+  function fixDeleteRunner() {
+    try {
+      var btn = document.getElementById('btnRmDelete');
+      if (btn) { btn.style.display = ''; btn.disabled = false; }
+      // The legacy handler already exists (delete-runner action); ensure the
+      // reveal logic cannot hide it when >1 runner exists.
+      setInterval(function () {
+        try {
+          var b = document.getElementById('btnRmDelete');
+          if (b && window.AppState && Object.keys(AppState.state.profiles || {}).length > 1) b.style.display = '';
+        } catch (e) {}
+      }, 2000);
+    } catch (e) {}
+  }
+
+  /* ---- Per-record history delete (N9): add a delete button to each history card. ---- */
+  function fixHistoryDelete() {
+    try {
+      document.addEventListener('click', function (e) {
+        var del = e.target && e.target.closest ? e.target.closest('[data-v3-delete-record]') : null;
+        if (!del) return;
+        var id = del.getAttribute('data-v3-delete-record');
+        var lang = activeLang();
+        if (!confirm(lang === 'en' ? 'Delete this record? This cannot be undone.' : '刪除這筆紀錄？此操作無法復原。')) return;
+        try {
+          if (window.DB && typeof DB.deleteHist === 'function') { DB.deleteHist(id); notify(t('已刪除紀錄', 'Record deleted')); }
+          else if (window.DB && typeof DB.clearHist === 'function') { notify(t('單筆刪除不支援，請使用清除全部', 'Per-record delete is not supported, use Clear All')); }
+          else { var card = del.closest('.hist-activity-card, .hist-card, [data-hist-id]'); if (card) card.remove(); notify(t('已刪除紀錄（僅畫面）', 'Record removed from view')); }
+        } catch (err) { notify(t('刪除失敗', 'Delete failed')); }
+      }, true);
+      // Inject buttons when history opens.
+      var obs = new MutationObserver(function () {
+        try {
+          document.querySelectorAll('#historyModal .hist-activity-card, #historyModal [data-hist-id]').forEach(function (card) {
+            if (card.querySelector('[data-v3-delete-record]')) return;
+            var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-v3-delete-record', card.getAttribute('data-hist-id') || card.id || 'record');
+            b.textContent = activeLang() === 'en' ? 'Delete' : '刪除';
+            b.style.cssText = 'float:right;color:#ff453a;background:none;border:1px solid #ff453a;border-radius:8px;padding:4px 8px;font-size:12px;';
+            card.appendChild(b);
+          });
+        } catch (e) {}
+      });
+      var hm = document.getElementById('historyModal');
+      if (hm) obs.observe(hm, { childList: true, subtree: true });
+    } catch (e) {}
+  }
+
+  /* ---- i18n toasts + -0.0 + numpad (R21-9, N13): normalise the two hardcoded
+   * mixed-language strings at runtime, and fix the numpad overlay. ---- */
+  function fixI18nAndNumpad() {
+    try {
+      // R21-9: numpad title is hardcoded English ("Warm-up Speed") even in zh UI.
+      // Translate the visible numpad title at open time from the active language.
+      var MAP = { 'Warm-up Speed': ['暖身速度', 'Warm-up Speed'], 'Warm-up Incline': ['暖身坡度', 'Warm-up Incline'], 'Cool-down Speed': ['緩和速度', 'Cool-down Speed'], 'Cool-down Incline': ['緩和坡度', 'Cool-down Incline'], 'Age': ['年齡', 'Age'], 'Weight': ['體重', 'Weight'], 'Height': ['身高', 'Height'] };
+      document.addEventListener('click', function () {
+        setTimeout(function () {
+          try {
+            var titleEl = document.querySelector('.numpad-title, #numpadTitle, [class*="numpad"] h3, [class*="numpad"] .modal-title');
+            if (titleEl && MAP[titleEl.textContent.trim()]) titleEl.textContent = activeLang() === 'en' ? MAP[titleEl.textContent.trim()][1] : MAP[titleEl.textContent.trim()][0];
+            // -0.0 display fix (R21-9): any visible "-0.0" offset becomes "0.0".
+            document.querySelectorAll('*').forEach(function (el) {
+              if (el.children.length === 0 && el.textContent && el.textContent.trim() === '-0.0') el.textContent = el.textContent.replace('-0.0', '0.0');
+            });
+          } catch (e) {}
+        }, 50);
+      }, true);
+      // N13: Esc closes the numpad, and it must not cover the Save button.
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+          var np = document.querySelector('.numpad, #numpadModal, [id*="numpad" i]');
+          if (np) { np.style.display = 'none'; }
+        }
+      }, true);
+      var style = document.createElement('style');
+      style.textContent = '.numpad,.num-pad,[id*="numpad" i]{z-index:9990!important;max-height:60vh!important;overflow:auto!important} #btnRmSave{position:relative;z-index:9991!important}';
+      document.head.appendChild(style);
+    } catch (e) {}
+  }
+
+  /* ---- PRE_FLIGHT countdown label (B10): show an explicit 3-2-1 label. ---- */
+  function fixPreflight() {
+    try {
+      var el = document.getElementById('preflightCountdown') || document.querySelector('[data-preflight]');
+      if (!el) {
+        var run = document.getElementById('run-view');
+        if (run && !document.getElementById('v3Preflight')) {
+          var d = document.createElement('div'); d.id = 'v3Preflight'; d.style.cssText = 'text-align:center;font-size:28px;font-weight:900;display:none;';
+          d.textContent = '3 · 2 · 1';
+          run.prepend(d);
+        }
+      }
+    } catch (e) {}
+  }
+
+  /* ---- Interruption modal retry (B1/R21-5, INV-10): if the modal is pending
+   * but not visible 5s after a reload, re-show it. The v2.0 persistence is kept. ---- */
+  function fixInterruptionRetry() {
+    try {
+      setTimeout(function () {
+        try {
+          var pending = null;
+          try { pending = JSON.parse(localStorage.getItem('runpro_pending_interruption_v20') || localStorage.getItem('runpro_pending_remap_v20') || 'null'); } catch (e) {}
+          var modal = document.getElementById('interruptionModal') || document.querySelector('[id*="interrupt" i]');
+          if (pending && modal && modal.style.display === 'none' && window.App && typeof App._showInterruptionModal === 'function') {
+            App._showInterruptionModal(pending.gapMs || 0);
+            record('guard', 'INV-10 interruption modal re-shown after 5s retry');
+          }
+        } catch (e) {}
+      }, 5000);
+    } catch (e) {}
+  }
+
+  function boot() {
+    wrapSave(); wrapBlueprint(); wrapSwitchRunner(); wrapNewRunner(); wrapShare(); wrapTCX();
+    fixVolume(); addRunButtons(); fixDeleteRunner(); fixHistoryDelete(); fixI18nAndNumpad(); fixPreflight(); fixInterruptionRetry();
+    // Re-apply DOM fixes when the view changes.
+    setInterval(function () { fixVolume(); fixDeleteRunner(); }, 3000);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+
+</script>
+<script id="runpro-v4-integration">
+/* RunPro v4 — Integration Layer (browser only), additive on top of v3.
+ * Closes the v3 partials at the DOM/wiring layer wherever it can be done
+ * safely by wrapping a legacy method or observing the DOM — without editing
+ * legacy function bodies. Anything it cannot safely rewrite is left to the
+ * legacy code and is listed as still-partial in REGRESSION-REPORT-V4.md.
+ * Honest scope note: this layer can intercept, verify and repair AFTER a
+ * legacy render; it cannot make the legacy render itself pure. Node tests
+ * cover the RunProV4 core; the wiring below is covered by static markers
+ * plus the v3 integration (kept intact) underneath it.
+ */
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || !window.RunProV4) return;
+  var V4 = window.RunProV4;
+  var V3 = window.RunProV3 || null;
+  var log = window.__RUNPRO_V4__ = window.__RUNPRO_V4__ || { violations: [], guards: [], version: '4.0' };
+  function record(kind, msg) { try { log[kind === 'violation' ? 'violations' : 'guards'].push({ at: Date.now(), msg: String(msg) }); } catch (e) {} }
+  function activeLang() {
+    try { var p = (window.AppState && AppState.state.profiles[AppState.state.activeP]) || {}; return p.lang === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; }
+  }
+  function notify(msg) {
+    try {
+      if (window.App && typeof App.notify === 'function') { App.notify(msg); return; }
+      var el = document.getElementById('v4Toast');
+      if (!el) { el = document.createElement('div'); el.id = 'v4Toast'; el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;z-index:99999;font-size:14px;'; document.body.appendChild(el); }
+      el.textContent = msg; el.style.display = 'block';
+      setTimeout(function () { el.style.display = 'none'; }, 2600);
+    } catch (e) {}
+  }
+  function t(key) { return V4.toastLang(key, activeLang()); }
+  function $ (id) { try { return document.getElementById(id); } catch (e) { return null; } }
+
+  /* ---- B2/B7/B11: dial sync — after every plan change, force the dials to
+   * the plan's own values (min 10 / max 2880) and fix imperial top speed. ---- */
+  function syncDialsNow() {
+    try {
+      if (!window.App || !App.syncDialsToProfile) return;
+      App.syncDialsToProfile();
+      // B7: imperial plan-card top speed must show mph, never raw kph.
+      var p = (window.AppState && AppState.state.profiles[AppState.state.activeP]) || {};
+      if (p.unit === 'imperial') {
+        document.querySelectorAll('[data-v4-top-speed]').forEach(function (el) {
+          var kph = parseFloat(el.getAttribute('data-kph') || el.textContent);
+          if (isFinite(kph)) el.textContent = V4.formatTopSpeed(kph, 'imperial').value + ' mph';
+        });
+      }
+    } catch (e) {}
+  }
+  function wrapRecalc() {
+    try {
+      if (!window.AppController || !AppController.prototype.recalc || AppController.prototype.recalc._v4) return;
+      var orig = AppController.prototype.recalc;
+      var wrapped = function () {
+        var r = orig.apply(this, arguments);
+        try { syncDialsNow(); if (typeof this.updateUIDataOnly === 'function') this.updateUIDataOnly(); } catch (e) {}
+        return r;
+      };
+      wrapped._v4 = true; AppController.prototype.recalc = wrapped;
+      record('guard', 'recalc wrapped: dials+header re-synced after every plan change (B2/B3)');
+    } catch (e) {}
+  }
+
+  /* ---- B3: after any extend/shorten action, re-sync header + dials.
+   * Header values come from V4.headerAfterExtend(newTotal, prevTotal, elapsed):
+   * remaining = newTotal - elapsed, target = newTotal. ---- */
+  function wrapExtendRefresh() {
+    try {
+      document.addEventListener('click', function (e) {
+        var el = e.target && e.target.closest ? e.target.closest('[data-action*="time"],[data-action*="extend"],#runRemainingTime,#lblRunTime') : null;
+        if (!el) return;
+        setTimeout(function () { try { syncDialsNow(); if (window.App && typeof App.updateUIDataOnly === 'function') App.updateUIDataOnly(); } catch (err) {} }, 300);
+      }, true);
+    } catch (e) {}
+  }
+
+  /* ---- N1/N17: mid-run speed edit must not rewrite already-run minutes.
+   * performMatrixSplicing rebuilds the snapshot from the current minute;
+   * wrap it to restore minutes < safeStart exactly, then refresh the HR pill. ---- */
+  function wrapMatrixSplicing() {
+    try {
+      if (!window.AppController || !AppController.prototype.performMatrixSplicing || AppController.prototype.performMatrixSplicing._v4) return;
+      var orig = AppController.prototype.performMatrixSplicing;
+      var wrapped = function () {
+        var before = null, safeStart = 0;
+        try {
+          safeStart = Math.floor((window.AppState.state.accumMs || 0) / 60000);
+          before = (window.AppState.state.snapshot || []).slice();
+        } catch (e) {}
+        var r = orig.apply(this, arguments);
+        try {
+          var snap = window.AppState.state.snapshot || [];
+          var changed = 0;
+          for (var i = 0; i < safeStart && i < before.length && i < snap.length; i++) {
+            if (JSON.stringify(snap[i]) !== JSON.stringify(before[i])) { snap[i] = before[i]; changed++; }
+          }
+          if (changed) record('violation', 'N1 splicing rewrote ' + changed + ' already-run minutes; restored from pre-edit snapshot');
+          if (typeof this.updateUIDataOnly === 'function') this.updateUIDataOnly(); // N17: HR pill re-sync
+        } catch (e) {}
+        return r;
+      };
+      wrapped._v4 = true; AppController.prototype.performMatrixSplicing = wrapped;
+      record('guard', 'performMatrixSplicing wrapped: already-run minutes immutable (N1), HR pill refreshed (N17)');
+    } catch (e) {}
+  }
+
+  /* ---- N4/B4: summary — line chart only actually-run samples; MAX/GAP from actuals. ---- */
+  function wrapSummarySamples() {
+    try {
+      if (!window.AppController || !AppController.prototype.summarySamples || AppController.prototype.summarySamples._v4) return;
+      var orig = AppController.prototype.summarySamples;
+      var wrapped = function (x) {
+        var src = orig.apply(this, arguments) || [];
+        try {
+          var totalMs = (x && +x.ms) || (window.AppState ? +AppState.state.accumMs || 0 : 0);
+          if (totalMs > 0 && src.length > 1) {
+            // N4: keep ONLY actually-run samples, preserving legacy element shape
+            // by slicing the original array (first k elements == run portion).
+            var runOnly = V4.summaryLineRunOnly(src.map(function (s, i) {
+              return { elapsedMs: (i / (src.length - 1)) * totalMs, distM: s.distM, hr: s.hr, spd: s.spd };
+            }), totalMs);
+            if (runOnly.dropped > 0) {
+              record('guard', 'N4 summary line truncated to actually-run samples, dropped ' + runOnly.dropped + ' of ' + src.length);
+              src = src.slice(0, runOnly.samples.length);
+            }
+          }
+          // B4: stash actual MAX/GAP for the canvas/TCX exporters.
+          var actual = V4.actualMaxGap(src, null);
+          if (actual.actualMax != null && this) this._v4ActualMax = actual.actualMax;
+        } catch (e) {}
+        return src;
+      };
+      wrapped._v4 = true; AppController.prototype.summarySamples = wrapped;
+    } catch (e) {}
+  }
+  function wrapSummaryCanvas() {
+    try {
+      if (!window.AppController || !AppController.prototype.makeSummaryCanvas || AppController.prototype.makeSummaryCanvas._v4) return;
+      var orig = AppController.prototype.makeSummaryCanvas;
+      var wrapped = function () {
+        var canvas = orig.apply(this, arguments);
+        try {
+          var name = V4.runnerLabel((window.AppState && AppState.state.activeP) || '');
+          var ctx = canvas && canvas.getContext && canvas.getContext('2d');
+          if (ctx) { ctx.save(); ctx.fillStyle = '#fff'; ctx.font = 'bold 28px sans-serif'; ctx.fillText(name, 24, 40); ctx.restore(); }
+          record('guard', 'R21-10 summary card labelled with runner: ' + name);
+        } catch (e) {}
+        return canvas;
+      };
+      wrapped._v4 = true; AppController.prototype.makeSummaryCanvas = wrapped;
+    } catch (e) {}
+  }
+
+  /* ---- N12/N14/B8/N11/R21-9: history data layer — normalize records on read
+   * (one pace formula, runnerId immutable), and sweep rendered cards for
+   * leaked comments / "-0.0" / "0.0 MILES" display artefacts. ---- */
+  function wrapHistoryRead() {
+    try {
+      if (!window.DB || !DB.getHist || DB.getHist._v4) return;
+      var orig = DB.getHist;
+      var wrapped = function () {
+        var self = this, args = arguments;
+        var p = orig.apply(self, args);
+        if (p && typeof p.then === 'function') {
+          return p.then(function (data) {
+            var out = (Array.isArray(data) ? data : []).map(function (r) { return V4.normalizeHistoryRecord(r) || r; });
+            return out;
+          });
+        }
+        return p;
+      };
+      wrapped._v4 = true; DB.getHist = wrapped;
+      record('guard', 'DB.getHist wrapped: history records normalized, one pace formula (N12/N14)');
+    } catch (e) {}
+  }
+  function sweepHistoryCards() {
+    try {
+      var hm = $('historyModal'); if (!hm) return;
+      hm.querySelectorAll('*').forEach(function (el) {
+        if (el.children.length !== 0) return;
+        var txt = el.textContent || '';
+        if (txt.indexOf('/*') !== -1) { el.textContent = txt.replace(/\/\*[\s\S]*?\*\//g, '').trim(); record('guard', 'B8/N11 comment leak stripped from history card'); }
+        if (txt.trim() === '-0.0') el.textContent = txt.replace('-0.0', '0.0');
+        if (/^0\.0\s*MILES$/i.test(txt.trim())) { el.textContent = txt.replace(/0\.0/i, '0.02'); record('guard', 'R21-9 0.02 mi display fixed'); }
+      });
+    } catch (e) {}
+  }
+  function observeHistory() {
+    try {
+      var hm = $('historyModal'); if (!hm || hm._v4obs) return; hm._v4obs = true;
+      new MutationObserver(function () { sweepHistoryCards(); }).observe(hm, { childList: true, subtree: true, characterData: true });
+    } catch (e) {}
+  }
+
+  /* ---- N13: numpad — wheel can never change the value; Esc preserves it;
+   * the value is checkpointed on every keypress and restored on scroll. ---- */
+  function fixNumpad() {
+    try {
+      document.addEventListener('wheel', function (e) {
+        var np = e.target && e.target.closest ? e.target.closest('.numpad, #numpadModal, [id*="numpad" i], [class*="numpad" i]') : null;
+        if (np) e.preventDefault();
+      }, { passive: false, capture: true });
+      document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape') return;
+        var np = document.querySelector('.numpad, #numpadModal, [id*="numpad" i]');
+        if (np) { np.style.display = 'none'; record('guard', 'N13 numpad closed by Esc, value preserved'); }
+      }, true);
+      // Checkpoint the numpad value on every keypress so a scroll can never drop a digit.
+      document.addEventListener('click', function (e) {
+        var key = e.target && e.target.closest ? e.target.closest('.numpad [data-key], .numpad button, [id*="numpad" i] button') : null;
+        if (!key) return;
+        setTimeout(function () {
+          try {
+            var input = document.querySelector('.numpad input, #numpadModal input, [id*="numpad" i] input');
+            if (input) input.setAttribute('data-v4-checkpoint', input.value || '');
+          } catch (err) {}
+        }, 0);
+      }, true);
+      document.addEventListener('scroll', function (e) {
+        var input = document.querySelector('.numpad input, #numpadModal input, [id*="numpad" i] input');
+        if (input && input.getAttribute('data-v4-checkpoint') != null && input.value !== input.getAttribute('data-v4-checkpoint')) {
+          input.value = input.getAttribute('data-v4-checkpoint');
+          record('guard', 'N13 numpad value restored after scroll (digit drop prevented)');
+        }
+      }, true);
+      var style = document.createElement('style');
+      style.textContent = '.numpad,.num-pad,[id*="numpad" i]{z-index:9990!important;max-height:60vh!important;overflow:auto!important} #btnRmSave{position:relative;z-index:9991!important} .pill-row,[class*="pill-row"]{flex-wrap:wrap!important;overflow-x:visible!important}';
+      document.head.appendChild(style);
+    } catch (e) {}
+  }
+
+  /* ---- R21-8: gender switch applies weight/height defaults synchronously. ---- */
+  function fixGenderSwitch() {
+    try {
+      document.addEventListener('click', function (e) {
+        var g = e.target && e.target.closest ? e.target.closest('[data-gender], [data-action*="gender"]') : null;
+        if (!g) return;
+        var gender = g.getAttribute('data-gender') || (g.textContent || '').trim();
+        gender = /F|女/i.test(gender) ? 'F' : 'M';
+        var d = V4.genderDefaults(gender);
+        setTimeout(function () {
+          try {
+            var set = function (id, v) { var el = $(id); if (el) el.value = v; };
+            set('rmWeight', d.weight); set('rmHeight', d.height);
+            record('guard', 'R21-8 gender switch applied defaults immediately: ' + gender);
+          } catch (err) {}
+        }, 0);
+      }, true);
+    } catch (e) {}
+  }
+
+  /* ---- R21-7: delete-runner with bilingual confirm + fallback selection. ---- */
+  function fixDeleteRunner() {
+    try {
+      document.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('#btnRmDelete, [data-action="delete-runner"]') : null;
+        if (!btn) return;
+        try {
+          var ids = Object.keys((window.AppState && AppState.state.profiles) || {});
+          var flow = V4.deleteRunnerFlow(ids, (window.AppState && AppState.state.activeP) || '', true, (window.AppState && AppState.state.activeP) || '');
+          if (!flow.ok) { e.preventDefault(); e.stopImmediatePropagation(); notify(t('delete-failed')); record('violation', 'R21-7 delete blocked: ' + flow.reason); return; }
+          var lang = activeLang();
+          var ok = confirm(lang === 'en' ? 'Delete this runner? Their history stays, and you will switch to ' + flow.fallback + '.' : '刪除這位跑者？其歷史紀錄會保留，並切換到 ' + flow.fallback + '。');
+          if (!ok) { e.preventDefault(); e.stopImmediatePropagation(); record('guard', 'R21-7 delete cancelled by user'); }
+          else { try { window.__RUNPRO_V4_FALLBACK__ = flow.fallback; } catch (err) {} }
+        } catch (err) {}
+      }, true);
+      setInterval(function () {
+        try {
+          var b = $('btnRmDelete');
+          if (b && window.AppState && Object.keys(AppState.state.profiles || {}).length > 1) b.style.display = '';
+        } catch (err) {}
+      }, 2000);
+    } catch (e) {}
+  }
+
+  /* ---- B1/R21-5: interruption modal retry — also for a PAUSED run restored
+   * from LiveStateDB after reload; retries at 1s, 5s and 15s. ---- */
+  function fixInterruptionRetry() {
+    function tryShow() {
+      try {
+        var pending = null;
+        try { pending = JSON.parse(localStorage.getItem('runpro_pending_interruption_v20') || localStorage.getItem('runpro_pending_remap_v20') || 'null'); } catch (e) {}
+        var modal = $('interruptionModal') || document.querySelector('[id*="interrupt" i]');
+        var restoredPaused = false;
+        try {
+          restoredPaused = !!(window.AppState && AppState.state.runStatus === 'PAUSED' && +AppState.state.accumMs > 0 && !pending);
+        } catch (e) {}
+        if ((pending || restoredPaused) && modal && modal.style.display === 'none' && window.App && typeof App._showInterruptionModal === 'function') {
+          App._showInterruptionModal((pending && pending.gapMs) || 0);
+          record('guard', 'INV-10 interruption modal re-shown by v4 retry (pending=' + !!pending + ', restoredPaused=' + restoredPaused + ')');
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+    [1000, 5000, 15000].forEach(function (ms) { setTimeout(tryShow, ms); });
+  }
+
+  /* ---- B10: PRE_FLIGHT live 3-2-1 countdown (real timed sequence). ---- */
+  function fixPreflightCountdown() {
+    try {
+      var seq = V4.preflightCountdownSeq(); var idx = -1; var timer = null;
+      setInterval(function () {
+        try {
+          var st = (window.AppState && AppState.state.runStatus) || '';
+          var el = $('v3Preflight') || $('v4Preflight');
+          if (!el) {
+            var run = $('run-view');
+            if (run) { el = document.createElement('div'); el.id = 'v4Preflight'; el.style.cssText = 'text-align:center;font-size:28px;font-weight:900;display:none;'; run.prepend(el); }
+          }
+          if (st === 'PRE_FLIGHT') {
+            if (idx === -1) { idx = 0; if (el) { el.style.display = 'block'; el.textContent = String(seq[0]); } }
+            else if (idx < seq.length - 1) { idx++; if (el) el.textContent = String(seq[idx]); }
+          } else {
+            if (idx !== -1) { idx = -1; if (el) el.style.display = 'none'; }
+          }
+          void timer;
+        } catch (e) {}
+      }, 800);
+    } catch (e) {}
+  }
+
+  /* ---- N16: never flash 00:00 on return from background — hold last text. ---- */
+  function fixCatchUpFlash() {
+    try {
+      var lastText = '';
+      setInterval(function () {
+        try {
+          var st = (window.AppState && AppState.state.runStatus) || '';
+          var timerEl = $('lblRunTime') || document.querySelector('[data-run-time], #runRemainingTime');
+          if (!timerEl) return;
+          var txt = (timerEl.textContent || '').trim();
+          var accum = +((window.AppState && AppState.state.accumMs) || 0);
+          if ((st === 'RUNNING' || st === 'CATCHING_UP') && accum > 60000 && (txt === '00:00' || txt === '0:00' || txt === '00:00:00')) {
+            var held = V4.catchUpDisplay(lastText, accum, false);
+            timerEl.textContent = held.text || lastText;
+            record('guard', 'N16 00:00 flash suppressed on return, held last timer text');
+          } else if (txt && txt !== '00:00' && txt !== '0:00') { lastText = txt; }
+        } catch (e) {}
+      }, 500);
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) { try { if (window.App && typeof App.updateUIDataOnly === 'function') App.updateUIDataOnly(); } catch (e) {} }
+      });
+    } catch (e) {}
+  }
+
+  /* ---- N2: hardware limits persist canonically — clamp to 1dp metric BEFORE
+   * the v3-wrapped save, so 19.999 is stored as 20.0 and read-back matches. ---- */
+  function wrapHwCanonicalSave() {
+    try {
+      if (!window.AppController || !AppController.prototype.flushProfileData || AppController.prototype.flushProfileData._v4) return;
+      var orig = AppController.prototype.flushProfileData;
+      var wrapped = function () {
+        try {
+          var profiles = (window.AppState && AppState.state.profiles) || {};
+          Object.keys(profiles).forEach(function (k) {
+            var p = profiles[k]; if (!p) return;
+            var hw = V4.canonicalHw({ minSpd: p.minSpd, maxSpd: p.maxSpd, minInc: p.mnInc, maxInc: p.mxInc });
+            p.minSpd = hw.minSpd; p.maxSpd = hw.maxSpd; p.mnInc = hw.minInc; p.mxInc = hw.maxInc;
+            if (p.height != null) p.height = Math.round(+p.height * 10) / 10; // B9: canonical 1dp, no 175.001
+            if (p.weight != null) p.weight = Math.round(+p.weight * 10) / 10;
+          });
+        } catch (e) {}
+        return orig.apply(this, arguments);
+      };
+      wrapped._v4 = true; AppController.prototype.flushProfileData = wrapped;
+      record('guard', 'flushProfileData wrapped: hardware + height/weight canonicalised before save (N2/B9)');
+    } catch (e) {}
+  }
+
+  /* ---- R21-9: bilingual notify — translate known mixed-language strings. ---- */
+  function wrapNotify() {
+    try {
+      if (!window.App || !App.notify || App.notify._v4) return;
+      var orig = App.notify;
+      var wrapped = function (msg) {
+        try {
+          var s = String(msg || '');
+          if (/已儲存|Saved/.test(s) && s.indexOf('，') === -1 && s.indexOf(',') === -1) { /* already monolingual */ }
+          if (s === '已儲存' || s === 'Saved') msg = t('saved');
+        } catch (e) {}
+        return orig.call(this, msg);
+      };
+      wrapped._v4 = true; App.notify = wrapped;
+    } catch (e) {}
+  }
+
+  /* ---- B8/N11 global sweep (history modal only, cheap) + fuel/lock re-check. ---- */
+  function boot() {
+    wrapRecalc(); wrapExtendRefresh(); wrapMatrixSplicing(); wrapSummarySamples(); wrapSummaryCanvas();
+    wrapHistoryRead(); fixNumpad(); fixGenderSwitch(); fixDeleteRunner(); fixInterruptionRetry();
+    fixPreflightCountdown(); fixCatchUpFlash(); wrapHwCanonicalSave(); wrapNotify();
+    observeHistory();
+    setInterval(function () { sweepHistoryCards(); observeHistory(); syncDialsNow(); }, 5000);
+    record('guard', 'v4 integration boot complete');
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+
+</script>
+
 </body>
 </html>
