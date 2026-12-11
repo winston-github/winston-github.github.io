@@ -8,7 +8,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <title>Pro Treadmill OS - Tactical Edition (v4.0 / runpro_v4 deterministic rebuild)</title>
+    <title>Pro Treadmill OS - Tactical Edition (v5.0 / runpro_v5 deterministic rebuild)</title>
     <style>
         :root { 
             --bg-dark: #000000; --bg-card: #111111; --bg-overlay: rgba(0,0,0,0.85); 
@@ -2685,7 +2685,7 @@ class AudioEngine {
     }
     unlock() {
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
-        if (this.ctx && this.ctx.state !== 'closed' && this.masterGain && this.duckGain) {
+        if (this.ctx && this.ctx.state !== 'closed' && this.ctx.state !== 'interrupted' && this.masterGain && this.duckGain) { /* v5 S1: 'interrupted' needs a fresh context, exactly like 'closed' */
             this.isUnlocked = true;
             if (this.ctx.state === 'suspended') { try { const p=this.ctx.resume(); p?.catch?.(()=>{}); } catch(_){} }
             return true;
@@ -2702,7 +2702,7 @@ class AudioEngine {
     }
     async recoverAfterBackground(userGesture=false) {
         const wasArmed=this.isArmed, wasPlaying=(typeof window!=='undefined'&&window.__runproBeatIntent===true)||this.isPlaying, bpm=this.bpm||120; /* v2.0 I-01: recover from intent, not from the flag stop() cleared */
-        if (!this.ctx || this.ctx.state==='closed') { this.isUnlocked=false; if(!this.unlock()) return false; }
+        if (!this.ctx || this.ctx.state==='closed' || this.ctx.state==='interrupted') { this.isUnlocked=false; if(!this.unlock()) return false; } /* v5 S1: 'interrupted' exactly like 'closed' */
         try { if(this.ctx.state!=='running') await this.ctx.resume(); } catch(e) { if(!userGesture)return false; }
         if (!this.ctx || this.ctx.state!=='running') return false;
         clearTimeout(this.pollTimer); this.pollTimer=null; this.gunFired=false; this.beatCount=0; this.pendingSync=null;
@@ -2747,7 +2747,7 @@ class AudioEngine {
     setBeatMute(mute) { this.isBeatMuted = mute; }
     start(bpm) {
         if (!this.isUnlocked) this.unlock(); this.bpm = bpm || 120; this.isArmed = true; this.gunFired = false; try { window.__runproBeatIntent = true; } catch (e) {} /* v2.0 I-01: beat intent survives stop() */
-        if (this.isPlaying) return; this.isPlaying = true; if (this.ctx.state === 'suspended') this.ctx.resume();
+        if (this.isPlaying) return; this.isPlaying = true; if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') this.ctx.resume(); /* v5 S1 */
         let now = this.ctx.currentTime; this.audioStartTime = now; this.nextNoteTime = now + 0.05; this.heartbeatNextTime = now + 0.5; this.beatCount = 0;
         this.scheduler();
     }
@@ -2790,7 +2790,7 @@ class AudioEngine {
         }
         if (AppState.state.runStatus === 'PRE_FLIGHT') { this.nextNoteTime = now + 0.1; } 
         else if (AppState.state.runStatus === 'RUNNING') {
-            if (this.ctx.state === 'suspended') { this.nextNoteTime = now + 0.1; this.audioStartTime = now; this.gunFired = false; } 
+            if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') { this.nextNoteTime = now + 0.1; this.audioStartTime = now; this.gunFired = false; } /* v5 S1/S2: never arm the gun on a frozen context */
             else if (!this.gunFired) {
                 this.gunFired = true; this.audioStartTime = now; this.beatCount = 0; this.playAnchorGun(now + 0.05); this.nextNoteTime = now + (60.0 / Math.max(1, this.bpm));
             } else {
@@ -2819,7 +2819,7 @@ const recoverRunAudio=async(userGesture=false)=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden){_runproAudioWasHidden=true;if(window.__runproOnPageHidden)window.__runproOnPageHidden();}else if(_runproAudioWasHidden){_runproAudioWasHidden=false;/* v2.0 L1: recovery is serialised by RecoveryCoordinator; no direct recoverRunAudio here */}});
 window.addEventListener('pageshow',()=>{/* v2.0 L1: handled by RecoveryCoordinator */});
 window.addEventListener('focus',()=>{/* v2.0 L1: handled by RecoveryCoordinator */});
-['pointerdown','touchstart'].forEach(ev=>document.addEventListener(ev,()=>{if(AudioApp.ctx?.state!=='running')recoverRunAudio(true)},{capture:true,passive:true}));
+['pointerdown','touchstart'].forEach(ev=>document.addEventListener(ev,()=>{try{if(typeof window.__runproResumeBeatFromGesture==='function')window.__runproResumeBeatFromGesture('tap');else if(AudioApp.ctx?.state!=='running')recoverRunAudio(true)}catch(_){}},{capture:true,passive:true})); /* v5 S1: synchronous gesture-owned resume; old async path only if v5 did not load */
 
 class PhysioEngine {
     static sanitize(raw, hwBound = null) {
@@ -4690,13 +4690,33 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         } else { document.getElementById('app-shell').classList.remove('immersive-tabs'); }
 
         if (AppState.state.runStatus === 'RUNNING') {
-            if (AudioApp.isPlaying) AudioApp.updateBPM(currentBPM); let aPhase = AudioApp.getVisualPhase();
-            /* v2.0 L5: sound/light decoupling — while the audio clock is not back yet, keep flashing from a wall-clock fallback phase so the gait lights do not die together with the sound. */
-            if (aPhase === null) aPhase = ((performance.now() / 1000) * (currentBPM / 60)) % 2 / 2;
-            if (p.stepOn && aPhase !== null) {
-                let prevPhase = this.lastVisualPhase !== undefined ? this.lastVisualPhase : aPhase; this.lastVisualPhase = aPhase;
-                let didFlashLeft = (prevPhase > 0.8 && aPhase < 0.2); let didFlashRight = (prevPhase < 0.5 && aPhase >= 0.5);
-                if (didFlashLeft) this.triggerFlash('left'); if (didFlashRight) this.triggerFlash('right');
+            if (AudioApp.isPlaying) AudioApp.updateBPM(currentBPM);
+            /* v5 S2: the flash is driven by the MasterClock (AppState.accumMs + BPM),
+               never by the audio clock. The audio phase is only sampled for the
+               frozen-phase detector; a stalled audio clock can no longer freeze the
+               lights, and a phase jump suppresses one frame instead of firing the
+               wrong side. The old L5 wall-clock fallback is removed: it was unanchored
+               and jumped arbitrarily when BPM changed. */
+            if (typeof window !== 'undefined' && window.RunProV5) {
+                if (!this._v5Gait) this._v5Gait = window.RunProV5.newGaitState();
+                var _audioPhase = null;
+                try { _audioPhase = AudioApp.getVisualPhase(); } catch (e) { _audioPhase = null; }
+                var _nowMs = (typeof ts === 'number' && isFinite(ts)) ? ts : performance.now();
+                var _gaitStep = window.RunProV5.gaitNext(this._v5Gait, AppState.state.accumMs || 0, currentBPM, _audioPhase, _nowMs);
+                if (_gaitStep.frozen && !this._v5Gait._frozenLogged) {
+                    this._v5Gait._frozenLogged = true;
+                    try { if (typeof logEvent === 'function') logEvent('gait.audio_frozen', 'audio phase stalled >1 beat; MasterClock phase in use'); } catch (e) {}
+                } else if (!_gaitStep.frozen) { this._v5Gait._frozenLogged = false; }
+                if (p.stepOn && _gaitStep.flash) this.triggerFlash(_gaitStep.flash);
+            } else {
+                /* v5 core failed to load: keep the old L5 wall-clock fallback. */
+                let aPhase = AudioApp.getVisualPhase();
+                if (aPhase === null) aPhase = ((performance.now() / 1000) * (currentBPM / 60)) % 2 / 2;
+                if (p.stepOn && aPhase !== null) {
+                    let prevPhase = this.lastVisualPhase !== undefined ? this.lastVisualPhase : aPhase; this.lastVisualPhase = aPhase;
+                    let didFlashLeft = (prevPhase > 0.8 && aPhase < 0.2); let didFlashRight = (prevPhase < 0.5 && aPhase >= 0.5);
+                    if (didFlashLeft) this.triggerFlash('left'); if (didFlashRight) this.triggerFlash('right');
+                }
             }
         }
     }
@@ -6145,11 +6165,17 @@ window.RunProMusic={enterPreflight:()=>{preflightPinned=true;clearTimeout(timer)
       const ok=await originalRecover(userGesture);
       if(ok){
         try{
+          /* v5: a gesture resume owns the next 500ms — never re-anchor over it. */
+          if(typeof window!=='undefined'&&window.__runproGestureResumeUntil&&Date.now()<window.__runproGestureResumeUntil)return ok;
           clearTimeout(this.pollTimer);this.pollTimer=null;
           this.gunFired=false;this.beatCount=0;this.pendingSync=null;
           const now=this.ctx?.currentTime||0;
           this.audioStartTime=now;this.nextNoteTime=now+.08;this.heartbeatNextTime=now+.5;
-          document.querySelectorAll('.strike,.cadence-target-lit').forEach(el=>el.classList.remove('strike','cadence-target-lit'));
+          /* v5: clear both flash sides together, atomically, via the strike
+             registry (guaranteed clear); never blanket-remove the cadence
+             target indicator, which is state, not a transient flash. */
+          if(typeof window!=='undefined'&&typeof window.__runproClearStrikesAtomic==='function')window.__runproClearStrikesAtomic();
+          else document.querySelectorAll('.strike').forEach(el=>el.classList.remove('strike'));
           if(this.isPlaying&&AppState.state.runStatus==='RUNNING')this.scheduler();
         }catch(_){}
       }
@@ -7861,6 +7887,496 @@ if (document.readyState === 'loading') {
 
 </script>
 
+<script id="runpro-v5-deterministic-core">
+/* RunPro v5 — Deterministic Core (pure logic, no DOM, no globals).
+ * Fixes the Safari rescue failure (S1/S2) at the pure-logic layer and gives
+ * the v5 integration layer a testable contract for every browser patch.
+ * Node-testable: test_regression_v5.js extracts this exact <script> block
+ * and evaluates it in Node. VoiceDB / i18n / L0-L7 / v3+v4 cores are NOT
+ * touched here; the v4 core (RunProV4) is kept verbatim in this file.
+ *
+ * What v5 changes, and why (see DECISION-LOG-V5.md / REGRESSION-REPORT-V5.md):
+ *  S1 — the rescue button was dead in Safari: the real work happened in
+ *        Promise.then / setTimeout, outside the user gesture, and resume()
+ *        on an 'interrupted' AudioContext may never settle. v5 does the
+ *        resume + re-anchor + ONE anchor beat SYNCHRONOUSLY inside the
+ *        gesture (syncGestureResume), treats 'interrupted' exactly like
+ *        'closed' (fresh AudioContext inside the gesture), and gives the
+ *        gesture a 500 ms ownership lock so the coordinator cannot re-anchor
+ *        over it. The coordinator's resume() is raced against a 1500 ms
+ *        timeout, and a RECOVERING state older than 10 s is force-escaped
+ *        to NEEDS_GESTURE (never wedges forever).
+ *  S2 — both gait lights together, then permanently dark: the flash was
+ *        driven by the audio clock, and scheduler() set gunFired=true even
+ *        on a frozen context, so getVisualPhase() returned a FROZEN constant
+ *        (never null, so the L5 fallback never engaged). v5 drives the flash
+ *        from the MasterClock (accumMs + BPM), never from the audio clock;
+ *        a frozen-phase detector (audio phase stalled > 1 beat) only logs
+ *        and confirms the switch; a phase-discontinuity guard suppresses
+ *        the flash for a frame whose phase jumped > half a step; and a
+ *        strike gate enforces exactly one side per frame with a minimum
+ *        inter-strike interval of half a beat.
+ *  Strike lifecycle: StrikeRegistry tracks every strike add and guarantees
+ *        its clear (rAF clear + 200 ms timeout fallback + atomic clearAll).
+ *  Rescue button: a pure state machine (idle -> recovering -> hidden on
+ *        verified success / failed stays visible with retry text).
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.RunProV5 = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
+  var VERSION = '5.0';
+  var MI_KM = 1.609344; // exact, never change
+  var RESUME_TIMEOUT_MS = 1500;   // a resume() that never settles cannot wedge the coordinator
+  var RECOVERING_WEDGE_MS = 10000; // RECOVERING older than this is force-escaped to NEEDS_GESTURE
+  var GESTURE_LOCK_MS = 500;      // a gesture resume owns recovery for this long
+  var BACKOFF_MS = [0, 300, 700, 1500, 3000]; // coordinator backoff, kept from v2/v4
+  var STRIKE_CLEAR_FALLBACK_MS = 200; // timeout fallback for a strike clear if rAF never fires
+
+  function isFiniteNum(x) { return typeof x === 'number' && Number.isFinite(x); }
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+  /* ---------------------------------------------------------------- S2: gait phase
+     The flash phase comes from the MasterClock (run elapsed time), never
+     from the audio clock. accumMs only moves forward while RUNNING, so the
+     phase is anchored to the run itself; a BPM change moves the phase, and
+     the discontinuity guard below absorbs that instead of firing a wrong side. */
+  function masterClockPhase(accumMs, bpm) {
+    if (!isFiniteNum(accumMs) || accumMs < 0) accumMs = 0;
+    if (!isFiniteNum(bpm) || bpm <= 0) bpm = 120;
+    var beats = (accumMs / 1000) * (bpm / 60);
+    return ((beats % 2) + 2) % 2 / 2;
+  }
+
+  function detectFlash(prevPhase, phase) {
+    if (prevPhase > 0.8 && phase < 0.2) return 'left';
+    if (prevPhase < 0.5 && phase >= 0.5) return 'right';
+    return null;
+  }
+
+  function newGaitState() {
+    return {
+      prevPhase: null,
+      lastStrikeSide: null,
+      lastStrikeAt: -Infinity,
+      lastAudioPhase: null,
+      lastAudioAdvanceAt: 0,
+      frozen: false,
+      _seenAudio: false
+    };
+  }
+
+  /* gaitNext(state, accumMs, bpm, audioPhase|null, nowMs)
+     Returns { phase, flash, suppressed, resynced, frozen }.
+     - phase is ALWAYS the MasterClock phase (accumMs + BPM).
+     - audioPhase (from AudioApp.getVisualPhase(), may be null) is only
+       sampled for the frozen-phase detector: if it stops advancing for
+       more than one beat while RUNNING, frozen=true (diagnostic; the
+       MasterClock phase is already in use, so the lights keep flashing).
+     - a forward phase jump of more than half a step in one frame (clock
+       re-anchor, BPM jump, accumMs jump) suppresses the flash for that
+       frame and re-syncs the baseline instead of firing a wrong side.
+     - at most one side per frame, and consecutive strikes must be at
+       least half a beat apart (min interval = 0.5 * 60/BPM seconds). */
+  function gaitNext(state, accumMs, bpm, audioPhase, nowMs) {
+    if (!state || typeof state !== 'object') state = newGaitState();
+    if (!isFiniteNum(bpm) || bpm <= 0) bpm = 120;
+    if (!isFiniteNum(nowMs)) nowMs = 0;
+    var beatMs = 60000 / bpm;
+    var phase = masterClockPhase(accumMs, bpm);
+
+    var frozen = false;
+    if (audioPhase === null || audioPhase === undefined) {
+      state.frozen = false; // audio clock down: MasterClock is authoritative, not "frozen"
+    } else if (!state._seenAudio) {
+      state._seenAudio = true;
+      state.lastAudioPhase = audioPhase;
+      state.lastAudioAdvanceAt = nowMs;
+      state.frozen = false;
+    } else if (Math.abs(audioPhase - state.lastAudioPhase) > 0.001) {
+      state.lastAudioPhase = audioPhase;
+      state.lastAudioAdvanceAt = nowMs;
+      state.frozen = false;
+    } else if (nowMs - state.lastAudioAdvanceAt > beatMs) {
+      state.frozen = true;
+    }
+    frozen = state.frozen;
+
+    if (state.prevPhase === null || state.prevPhase === undefined) {
+      state.prevPhase = phase;
+      return { phase: phase, flash: null, suppressed: false, resynced: true, frozen: frozen };
+    }
+    // Forward advance in [0, 1). A normal frame advances a few hundredths;
+    // > 0.5 means the clock jumped (re-anchor / BPM jump / accumMs jump)
+    // or the frame gap was enormous — either way, suppress this frame.
+    var fwd = (((phase - state.prevPhase) % 1) + 1) % 1;
+    if (fwd > 0.5) {
+      state.prevPhase = phase;
+      return { phase: phase, flash: null, suppressed: true, resynced: true, frozen: frozen };
+    }
+    var flash = detectFlash(state.prevPhase, phase);
+    state.prevPhase = phase;
+    if (flash) {
+      var minInterval = 0.5 * beatMs;
+      if (state.lastStrikeSide !== null && nowMs - state.lastStrikeAt < minInterval) {
+        flash = null;
+        return { phase: phase, flash: null, suppressed: true, resynced: false, frozen: frozen };
+      }
+      state.lastStrikeSide = flash;
+      state.lastStrikeAt = nowMs;
+    }
+    return { phase: phase, flash: flash, suppressed: false, resynced: false, frozen: frozen };
+  }
+
+  /* ---------------------------------------------------------------- S2: strike lifecycle
+     Every strike add must have a guaranteed clear. The registry tracks one
+     pending clear per element id: an rAF clear (the normal path, same as
+     the legacy code) plus a timeout fallback (200 ms) in case rAF never
+     fires (backgrounded tab). clearAll() clears every pending strike
+     together, atomically, from one function — it can never leave one side
+     lit while the other is cleared mid-frame. Timers are injectable so
+     Node tests can drive them with fakes. */
+  function StrikeRegistry(timers) {
+    this.timers = timers || null;
+    this.pending = {};
+  }
+  StrikeRegistry.prototype._t = function () {
+    if (this.timers) return this.timers;
+    return {
+      setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+      clearTimeout: function (id) { try { clearTimeout(id); } catch (e) {} },
+      raf: function (fn) {
+        if (typeof requestAnimationFrame === 'function') return requestAnimationFrame(fn);
+        return setTimeout(fn, 16);
+      },
+      cancelRaf: function (id) {
+        try {
+          if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
+          else clearTimeout(id);
+        } catch (e) {}
+      }
+    };
+  };
+  StrikeRegistry.prototype.track = function (id, el, cls) {
+    if (!id || !el || !el.classList) return null;
+    this.clear(id);
+    var self = this;
+    var t = this._t();
+    var done = false;
+    var rec = { id: id, el: el, cls: cls, rafId: null, timeoutId: null };
+    function clearNow() {
+      if (done) return;
+      done = true;
+      try { if (rec.timeoutId !== null && rec.timeoutId !== undefined) t.clearTimeout(rec.timeoutId); } catch (e) {}
+      try { if (rec.rafId !== null && rec.rafId !== undefined && typeof t.cancelRaf === 'function') t.cancelRaf(rec.rafId); } catch (e) {}
+      try { el.classList.remove(cls); } catch (e) {}
+      if (self.pending[id] === rec) delete self.pending[id];
+    }
+    rec.clearNow = clearNow;
+    this.pending[id] = rec;
+    try { rec.rafId = t.raf(function () { clearNow(); }); } catch (e) {}
+    try { rec.timeoutId = t.setTimeout(function () { clearNow(); }, STRIKE_CLEAR_FALLBACK_MS); } catch (e) {}
+    return rec;
+  };
+  StrikeRegistry.prototype.clear = function (id) {
+    var rec = this.pending[id];
+    if (rec) rec.clearNow();
+  };
+  StrikeRegistry.prototype.clearAll = function () {
+    var ids = Object.keys(this.pending);
+    for (var i = 0; i < ids.length; i++) this.clear(ids[i]);
+  };
+  StrikeRegistry.prototype.pendingCount = function () {
+    return Object.keys(this.pending).length;
+  };
+
+  /* ---------------------------------------------------------------- S1: rescue button
+     Pure state machine. The button stays visible with state text while
+     NEEDS_GESTURE; a tap moves it to "recovering"; only a VERIFIED success
+     hides it. Hiding it on failure is a defect. No new i18n keys: the
+     three strings are bilingual literals in this core. */
+  var RESCUE_TEXT = {
+    idle: { zh: '點此恢復節奏聲', en: 'Tap to restore beat' },
+    recovering: { zh: '恢復中…', en: 'Recovering…' },
+    failed: { zh: '仍無聲音，再點一次', en: 'Still no sound — tap again' }
+  };
+  function rescueButtonText(state, lang) {
+    var s = RESCUE_TEXT[state] || RESCUE_TEXT.idle;
+    return (lang === 'en') ? s.en : s.zh;
+  }
+  function newRescueButton() {
+    return { state: 'idle', visible: false }; // state: idle | recovering | failed | hidden
+  }
+  function rescueButtonShow(m) {
+    if (!m) m = newRescueButton();
+    m.visible = true;
+    if (m.state === 'hidden') m.state = 'idle';
+    return m;
+  }
+  function rescueButtonTap(m) {
+    if (!m) m = newRescueButton();
+    if (!m.visible) return m;
+    m.state = 'recovering';
+    return m;
+  }
+  function rescueButtonVerify(m, ok) {
+    if (!m) m = newRescueButton();
+    if (ok) { m.state = 'hidden'; m.visible = false; }
+    else { m.state = 'failed'; m.visible = true; }
+    return m;
+  }
+
+  /* ---------------------------------------------------------------- S1: synchronous gesture resume
+     THE fix for the dead rescue button. Everything below runs
+     SYNCHRONOUSLY inside the user-gesture call stack — no await, no
+     Promise.then, no setTimeout before the first anchor beat is scheduled.
+     engine is a duck-typed audio engine (the real AudioApp behind a facade
+     in the browser, a fake AudioContext in Node tests):
+       engine.ctx                 current AudioContext or null
+       engine.isPlaying / isArmed / gunFired / beatCount / nextNoteTime /
+         audioStartTime / bpm / pendingSync / heartbeatNextTime (read/write)
+       engine.createContext()     () => fresh AudioContext with gains wired, or null
+       engine.resumeSync()        calls ctx.resume() synchronously (fire-and-forget)
+       engine.fireAnchorBeat(t)   schedules ONE audible anchor beat at time t
+       engine.startScheduler()    starts (or keeps) the scheduler loop
+       engine.setBeatIntent(v)    persists the "should be playing" intent
+     Steps: (1) ctx closed or 'interrupted' -> fresh context, inside the
+     gesture; (2) ctx.resume() synchronously; (3) re-anchor beat state to
+     ctx.currentTime + 0.05 and set isPlaying/isArmed/gunFired consistently
+     — no hardReset() that clears state before the new beat is anchored;
+     (4) fire ONE immediate audible anchor beat synchronously; (5) let the
+     scheduler run. Returns { ok, fresh, ctxState, resumed, anchoredAt }.
+     Verification (ctx running AND currentTime advancing AND isPlaying) is
+     deliberately NOT done here: it happens 120 ms later, outside the
+     gesture, and only decides the button text — it never does audio work. */
+  function syncGestureResume(engine) {
+    if (!engine || typeof engine !== 'object') return { ok: false, reason: 'no-engine', fresh: false, ctxState: null };
+    var oldState = null;
+    try { oldState = engine.ctx ? engine.ctx.state : null; } catch (e) { oldState = null; }
+    var fresh = false;
+    if (!engine.ctx || oldState === 'closed' || oldState === 'interrupted') {
+      var ctx = null;
+      try { ctx = engine.createContext(); } catch (e) { ctx = null; }
+      if (ctx) { try { engine.ctx = ctx; } catch (e) {} fresh = true; }
+      else return { ok: false, reason: 'no-context', fresh: false, ctxState: oldState };
+    }
+    var ctx2 = null;
+    try { ctx2 = engine.ctx; } catch (e) { ctx2 = null; }
+    if (!ctx2) return { ok: false, reason: 'no-context', fresh: fresh, ctxState: oldState };
+    var resumed = false;
+    try {
+      if (ctx2.state !== 'running') { engine.resumeSync(); resumed = true; }
+    } catch (e) { /* resume() threw synchronously; the anchor below is still scheduled and verify() will judge */ }
+    var now = 0;
+    try { now = ctx2.currentTime; } catch (e) { now = 0; }
+    if (!isFiniteNum(now)) now = 0;
+    // Re-anchor synchronously, BEFORE any async work can interleave.
+    try { engine.audioStartTime = now; } catch (e) {}
+    try { engine.nextNoteTime = now + 0.05; } catch (e) {}
+    try { engine.heartbeatNextTime = now + 0.5; } catch (e) {}
+    try { engine.beatCount = 0; } catch (e) {}
+    try { engine.pendingSync = null; } catch (e) {}
+    try { engine.gunFired = true; } catch (e) {}
+    try { engine.isPlaying = true; } catch (e) {}
+    try { engine.isArmed = true; } catch (e) {}
+    try { if (typeof engine.setBeatIntent === 'function') engine.setBeatIntent(true); } catch (e) {}
+    // ONE immediate audible anchor beat, scheduled synchronously in the gesture.
+    try { engine.fireAnchorBeat(now + 0.05); } catch (e) {}
+    try { if (typeof engine.startScheduler === 'function') engine.startScheduler(); } catch (e) {}
+    var st = null;
+    try { st = ctx2.state; } catch (e) { st = null; }
+    return { ok: true, fresh: fresh, ctxState: st, resumed: resumed, anchoredAt: now };
+  }
+
+  /* ---------------------------------------------------------------- S1: coordinator
+     Pure state machine for the RecoveryCoordinator. Effects are injected
+     so Node tests can drive it with fake timers and a never-settling
+     resume promise; the browser adapter wires the real AudioApp/DOM.
+     effects: {
+       now() -> ms,
+       setTimeout(fn, ms) -> id, clearTimeout(id),
+       resumeAndReanchor() -> Promise (must resolve when the resume +
+         re-anchor work is done; may never settle — that is the wedge case),
+       audioTime() -> ctx.currentTime before the attempt,
+       verifyAudio(t0) -> { running, advancing, playing },
+       showButton(), hideButton(), log(kind, detail)
+     }
+     Guarantees: a resume() that never settles is cut off by the 1500 ms
+     timeout and advances the backoff; a RECOVERING state older than 10 s
+     is force-escaped to NEEDS_GESTURE with the button shown; a gesture
+     resume owns the next 500 ms (no coordinator re-anchor can interleave). */
+  function Coordinator(fx) {
+    this.fx = fx;
+    this.state = 'IDLE'; // IDLE | RECOVERING | VERIFIED | NEEDS_GESTURE
+    this.attempt = 0;
+    this._suppressUntil = 0;
+    this._recoveringSince = 0;
+    this._gestureUntil = 0;
+    this._gen = 0;
+    this._timer = null;
+    this._verifyTimer = null;
+    this._resumeTimer = null;
+    this._idleTimer = null;
+  }
+  Coordinator.prototype._now = function () { return this.fx.now(); };
+  Coordinator.prototype._log = function (k, d) { try { this.fx.log(k, d); } catch (e) {} };
+  Coordinator.prototype._clear = function (field) {
+    if (this[field] !== null && this[field] !== undefined) {
+      try { this.fx.clearTimeout(this[field]); } catch (e) {}
+      this[field] = null;
+    }
+  };
+  Coordinator.prototype.request = function (reason) {
+    var t = this._now();
+    if (t < this._suppressUntil) return false;
+    this._suppressUntil = t + 300;
+    if (this.state === 'RECOVERING') return false;
+    this.state = 'RECOVERING';
+    this._recoveringSince = t;
+    this.attempt = 0;
+    this._gen++;
+    this._log('recover.request', reason || 'visibility');
+    this._tryStep(reason);
+    return true;
+  };
+  Coordinator.prototype._tryStep = function (reason) {
+    var self = this;
+    var delay = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)];
+    this._clear('_timer');
+    this._timer = this.fx.setTimeout(function () { self._attempt(reason); }, delay);
+  };
+  Coordinator.prototype.setGestureLock = function (ms) {
+    this._gestureUntil = this._now() + (ms || GESTURE_LOCK_MS);
+  };
+  Coordinator.prototype.noteGestureResume = function () {
+    // A gesture resume owns recovery: cancel any pending coordinator attempt
+    // and forbid re-anchoring until the lock expires.
+    this._gen++;
+    this.setGestureLock(GESTURE_LOCK_MS);
+    this._clear('_timer');
+    this._clear('_resumeTimer');
+    this._clear('_verifyTimer');
+    if (this.state !== 'RECOVERING') {
+      this.state = 'RECOVERING';
+      this._recoveringSince = this._now();
+    }
+  };
+  Coordinator.prototype.noteGestureVerified = function () { this._verified('gesture'); };
+  Coordinator.prototype.noteGestureFailed = function () {
+    this.state = 'NEEDS_GESTURE';
+    this._log('recover.needs_gesture', 'gesture');
+    try { this.fx.showButton(); } catch (e) {}
+  };
+  Coordinator.prototype._attempt = function (reason) {
+    var self = this;
+    var gen = this._gen;
+    // Gesture-ownership lock: the gesture path owns verification; do nothing.
+    if (this._now() < this._gestureUntil) return;
+    var settled = false;
+    var t0 = 0;
+    try { t0 = this.fx.audioTime ? this.fx.audioTime() : 0; } catch (e) { t0 = 0; }
+    function finishViaTimeout() {
+      if (settled || self._gen !== gen) return;
+      settled = true;
+      self._log('recover.resume_timeout', reason + ' attempt=' + self.attempt);
+      self._verifyFail(reason);
+    }
+    try {
+      var p = this.fx.resumeAndReanchor();
+      this._clear('_resumeTimer');
+      this._resumeTimer = this.fx.setTimeout(finishViaTimeout, RESUME_TIMEOUT_MS);
+      Promise.resolve(p).then(function () {
+        if (settled || self._gen !== gen) return;
+        settled = true;
+        self._clear('_resumeTimer');
+        self._scheduleVerify(reason, t0);
+      }, function () {
+        if (settled || self._gen !== gen) return;
+        settled = true;
+        self._clear('_resumeTimer');
+        self._verifyFail(reason);
+      });
+    } catch (e) {
+      this._log('recover.exception', String(e && e.message));
+      this._verifyFail(reason);
+    }
+  };
+  Coordinator.prototype._scheduleVerify = function (reason, t0) {
+    var self = this;
+    this._clear('_verifyTimer');
+    this._verifyTimer = this.fx.setTimeout(function () { self._verifyCheck(reason, t0); }, 120);
+  };
+  Coordinator.prototype._verifyCheck = function (reason, t0) {
+    var v = { running: false, advancing: false, playing: false };
+    try { v = this.fx.verifyAudio(t0) || v; } catch (e) {}
+    if (v.running && v.advancing && v.playing) this._verified(reason);
+    else this._verifyFail(reason);
+  };
+  Coordinator.prototype._verifyFail = function (reason) {
+    if (this.attempt < BACKOFF_MS.length - 1) {
+      this.attempt++;
+      this._log('recover.retry', reason + ' attempt=' + this.attempt);
+      this._tryStep(reason);
+    } else {
+      this.state = 'NEEDS_GESTURE';
+      this._log('recover.needs_gesture', reason);
+      try { this.fx.showButton(); } catch (e) {}
+    }
+  };
+  Coordinator.prototype._verified = function (reason) {
+    var self = this;
+    this.state = 'VERIFIED';
+    this.attempt = 0;
+    this._log('recover.verified', reason);
+    try { this.fx.hideButton(); } catch (e) {}
+    this._clear('_idleTimer');
+    this._idleTimer = this.fx.setTimeout(function () { if (self.state === 'VERIFIED') self.state = 'IDLE'; }, 15000);
+  };
+  Coordinator.prototype.watchdogTick = function () {
+    var now = this._now();
+    if (this.state === 'RECOVERING' && now - this._recoveringSince > RECOVERING_WEDGE_MS) {
+      this.state = 'NEEDS_GESTURE';
+      this._clear('_timer');
+      this._clear('_resumeTimer');
+      this._clear('_verifyTimer');
+      this._log('recover.wedge_escape', 'RECOVERING for >10s; forced NEEDS_GESTURE');
+      try { this.fx.showButton(); } catch (e) {}
+      return 'escaped';
+    }
+    if (this.state === 'NEEDS_GESTURE') {
+      // The button must stay visible; re-show it if the DOM was rebuilt under us.
+      try { this.fx.showButton(); } catch (e) {}
+      return 'needs_gesture';
+    }
+    return 'ok';
+  };
+
+  return {
+    VERSION: VERSION,
+    MI_KM: MI_KM,
+    RESUME_TIMEOUT_MS: RESUME_TIMEOUT_MS,
+    RECOVERING_WEDGE_MS: RECOVERING_WEDGE_MS,
+    GESTURE_LOCK_MS: GESTURE_LOCK_MS,
+    BACKOFF_MS: BACKOFF_MS,
+    STRIKE_CLEAR_FALLBACK_MS: STRIKE_CLEAR_FALLBACK_MS,
+    masterClockPhase: masterClockPhase,
+    detectFlash: detectFlash,
+    newGaitState: newGaitState,
+    gaitNext: gaitNext,
+    StrikeRegistry: StrikeRegistry,
+    rescueButtonText: rescueButtonText,
+    newRescueButton: newRescueButton,
+    rescueButtonShow: rescueButtonShow,
+    rescueButtonTap: rescueButtonTap,
+    rescueButtonVerify: rescueButtonVerify,
+    syncGestureResume: syncGestureResume,
+    Coordinator: Coordinator
+  };
+});
+</script>
+
 <script id="runpro-v3-integration">
 /* RunPro v3 — Integration Layer (browser only).
  * Wires RunProV3 core into the legacy single-file app, additively.
@@ -8666,6 +9182,372 @@ if (document.readyState === 'loading') {
   else boot();
 })();
 
+</script>
+
+<script id="runpro-v5-integration">
+/* RunPro v5 — Integration Layer (browser only), additive on top of v4.
+ * Fixes the Safari rescue failure (S1/S2) at the browser/wiring layer:
+ *  - ONE synchronous gesture-owned resume path (resumeBeatFromGesture):
+ *    inside the click/touch handler, synchronously: fresh AudioContext if
+ *    the old one is closed or 'interrupted', ctx.resume(), re-anchor the
+ *    beat to ctx.currentTime + 0.05, set isPlaying/isArmed/gunFired
+ *    consistently, fire ONE audible anchor beat synchronously, then let
+ *    the scheduler run. No hardReset() before the new beat is anchored.
+ *    A 500 ms gesture-ownership lock stops the coordinator (and the v04
+ *    wrapper) from re-anchoring over the gesture.
+ *  - The rescue button is a feedback loop: idle -> "recovering" -> hidden
+ *    only on verified success; on failure it stays visible with retry text
+ *    and remains tappable. Every tap is logged to the event log.
+ *  - The old file's safety net is restored: ANY tap on the run screen
+ *    while RUNNING and the beat is down attempts the gesture resume
+ *    (the capture-phase listener now calls the synchronous path).
+ *  - 'interrupted' is handled exactly like 'closed' everywhere a context
+ *    is (re)created or resumed (see the surgical edits in AudioEngine).
+ *  - The coordinator is the RunProV5.Coordinator state machine: resume()
+ *    is raced against a 1500 ms timeout, and a RECOVERING state older than
+ *    10 s is force-escaped to NEEDS_GESTURE (never wedges forever).
+ *  - Flash strikes go through the StrikeRegistry (guaranteed clear) and
+ *    are cleared atomically, both sides together, from one function.
+ * Honest scope note: this layer wires the RunProV5 core into the legacy
+ * app. Node tests cover the core; the wiring below is covered by static
+ * markers in test_regression_v5.js. Real-device Safari verification is
+ * still required (see REGRESSION-REPORT-V5.md).
+ */
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || !window.RunProV5) return;
+  var V5 = window.RunProV5;
+  var log = window.__RUNPRO_V5__ = window.__RUNPRO_V5__ || { violations: [], guards: [], version: '5.0' };
+  function record(kind, msg) { try { log[kind === 'violation' ? 'violations' : 'guards'].push({ at: Date.now(), msg: String(msg) }); } catch (e) {} }
+  function activeLang() {
+    try { var p = (window.AppState && AppState.state.profiles[AppState.state.activeP]) || {}; return p.lang === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; }
+  }
+  function ev(kind, detail) { try { if (typeof logEvent === 'function') logEvent(kind, detail); } catch (e) {} }
+
+  /* ------------------------------------------------------------------ S2: strike registry */
+  var strikeRegistry = new V5.StrikeRegistry(null); // real timers in the browser
+  window.__runproStrikeRegistry = strikeRegistry;
+  /* Atomic clear: both flash sides (and every other strike class) are
+     removed together, from this ONE function. It can never leave one side
+     lit while the other is cleared mid-frame. The cadence target indicator
+     ('cadence-target-lit') is state, not a transient flash, and is NOT
+     removed here (the v04 blanket removal was over-broad). */
+  function clearStrikesAtomic() {
+    try { strikeRegistry.clearAll(); } catch (e) {}
+    try {
+      var els = document.querySelectorAll('.fab-flash-layer.strike, .run-big-val .dot.strike, .run-big-val.strike-all, .tab-immersive-text.strike');
+      for (var i = 0; i < els.length; i++) { els[i].classList.remove('strike'); els[i].classList.remove('strike-all'); }
+    } catch (e) {}
+  }
+  window.__runproClearStrikesAtomic = clearStrikesAtomic;
+
+  function wrapTriggerFlash() {
+    try {
+      var P = (typeof AppController !== 'undefined' && AppController.prototype) ? AppController.prototype : null;
+      if (!P || typeof P.triggerFlash !== 'function' || P.triggerFlash._v5) return false;
+      var orig = P.triggerFlash;
+      var wrapped = function (side) {
+        var r = orig.call(this, side);
+        try {
+          var fab = document.getElementById(side === 'left' ? 'fabFlashLeft' : 'fabFlashRight');
+          if (fab && fab.classList.contains('strike')) strikeRegistry.track(side === 'left' ? 'fabLeft' : 'fabRight', fab, 'strike');
+          var el = document.getElementById(side === 'left' ? 'runValInc' : 'runValSpd');
+          if (el) {
+            var dot = el.querySelector('.dot');
+            if (dot && dot.classList.contains('strike')) strikeRegistry.track(side === 'left' ? 'dotLeft' : 'dotRight', dot, 'strike');
+            if (el.classList.contains('strike-all')) strikeRegistry.track(side === 'left' ? 'valLeft' : 'valRight', el, 'strike-all');
+          }
+          var tabTxt = document.getElementById(side === 'left' ? 'tabImmersiveBpm' : 'tabImmersivePace');
+          if (tabTxt && tabTxt.classList.contains('strike')) strikeRegistry.track(side === 'left' ? 'tabLeft' : 'tabRight', tabTxt, 'strike');
+        } catch (e) {}
+        return r;
+      };
+      wrapped._v5 = true;
+      P.triggerFlash = wrapped;
+      return true;
+    } catch (e) { return false; }
+  }
+  function wrapSilenceGaitHub() {
+    try {
+      var P = (typeof AppController !== 'undefined' && AppController.prototype) ? AppController.prototype : null;
+      if (!P || typeof P.silenceGaitHub !== 'function' || P.silenceGaitHub._v5) return false;
+      var orig = P.silenceGaitHub;
+      var wrapped = function () {
+        try { strikeRegistry.clearAll(); } catch (e) {}
+        return orig.call(this);
+      };
+      wrapped._v5 = true;
+      P.silenceGaitHub = wrapped;
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /* ------------------------------------------------------------------ S1: audio facade */
+  function makeAudioEngineFacade() {
+    var A = (typeof AudioApp !== 'undefined') ? AudioApp : null;
+    return {
+      get ctx() { return A ? A.ctx : null; },
+      set ctx(v) { if (A) A.ctx = v; },
+      get isPlaying() { return A ? A.isPlaying : false; },
+      set isPlaying(v) { if (A) A.isPlaying = v; },
+      get isArmed() { return A ? A.isArmed : false; },
+      set isArmed(v) { if (A) A.isArmed = v; },
+      get gunFired() { return A ? A.gunFired : false; },
+      set gunFired(v) { if (A) A.gunFired = v; },
+      get beatCount() { return A ? A.beatCount : 0; },
+      set beatCount(v) { if (A) A.beatCount = v; },
+      get nextNoteTime() { return A ? A.nextNoteTime : 0; },
+      set nextNoteTime(v) { if (A) A.nextNoteTime = v; },
+      get audioStartTime() { return A ? A.audioStartTime : 0; },
+      set audioStartTime(v) { if (A) A.audioStartTime = v; },
+      get heartbeatNextTime() { return A ? A.heartbeatNextTime : 0; },
+      set heartbeatNextTime(v) { if (A) A.heartbeatNextTime = v; },
+      get pendingSync() { return A ? A.pendingSync : null; },
+      set pendingSync(v) { if (A) A.pendingSync = v; },
+      get bpm() { return (A && A.bpm) || 120; },
+      set bpm(v) { if (A) A.bpm = v; },
+      /* Fresh AudioContext, synchronously, mirroring AudioEngine.unlock()'s
+         creation path (gains + silent oscillator). The old context is
+         dropped; a best-effort close is attempted but never awaited. */
+      createContext: function () {
+        if (!A) return null;
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        try {
+          try { if (A.ctx && A.ctx.close) { var _c = A.ctx.close(); if (_c && _c.catch) _c.catch(function () {}); } } catch (e) {}
+          try { clearTimeout(A.pollTimer); } catch (e) {}
+          A.pollTimer = null;
+          var ctx = new AC();
+          var duck = ctx.createGain(), master = ctx.createGain();
+          duck.connect(master); master.connect(ctx.destination);
+          master.gain.value = A.isMuted ? 0 : 1;
+          duck.gain.value = A.isDucking ? 0.25 : 1;
+          var osc = ctx.createOscillator(), silent = ctx.createGain();
+          silent.gain.value = 0;
+          osc.connect(silent); silent.connect(master);
+          osc.start(); osc.stop(ctx.currentTime + 0.01);
+          A.ctx = ctx; A.duckGain = duck; A.masterGain = master; A.isUnlocked = true;
+          return ctx;
+        } catch (e) {
+          A.isUnlocked = false; A.ctx = null; A.masterGain = null; A.duckGain = null;
+          return null;
+        }
+      },
+      resumeSync: function () {
+        try {
+          if (!A || !A.ctx || !A.ctx.resume) return null;
+          var p = A.ctx.resume();
+          if (p && p.catch) p.catch(function () {});
+          return p;
+        } catch (e) { return null; }
+      },
+      fireAnchorBeat: function (time) {
+        try { if (A && typeof A.playAnchorGun === 'function') A.playAnchorGun(time); } catch (e) {}
+      },
+      startScheduler: function () {
+        try {
+          if (!A || typeof A.scheduler !== 'function') return;
+          if (A.pollTimer) return; // a scheduler loop is already alive; it picks up the new anchor
+          A.scheduler();
+        } catch (e) {}
+      },
+      setBeatIntent: function (v) { try { window.__runproBeatIntent = !!v; } catch (e) {} }
+    };
+  }
+
+  /* ------------------------------------------------------------------ S1: rescue button */
+  var rescueBtn = V5.newRescueButton();
+  function showRescueButtonV5() {
+    V5.rescueButtonShow(rescueBtn);
+    var btn = document.getElementById('beatRescueBtn');
+    if (btn && btn.dataset.v5 === '1') {
+      btn.style.display = '';
+      btn.textContent = V5.rescueButtonText(rescueBtn.state, activeLang());
+      return;
+    }
+    if (btn) { try { btn.remove(); } catch (e) {} }
+    try {
+      var b = document.createElement('button');
+      b.id = 'beatRescueBtn';
+      b.type = 'button';
+      b.dataset.v5 = '1';
+      b.textContent = V5.rescueButtonText(rescueBtn.state, activeLang());
+      b.style.cssText = 'position:fixed;left:50%;bottom:86px;transform:translateX(-50%);z-index:99999;padding:10px 18px;border-radius:999px;border:1px solid #f59e0b;background:#1c1917;color:#fde68a;font-size:15px;font-weight:700;box-shadow:0 4px 18px rgba(0,0,0,.5);';
+      b.addEventListener('click', function () {
+        ev('rescue.tap', 'button');
+        window.__runproResumeBeatFromGesture('button');
+      });
+      document.body.appendChild(b);
+    } catch (e) {}
+  }
+  function hideRescueButtonV5() {
+    var btn = document.getElementById('beatRescueBtn');
+    if (btn) btn.style.display = 'none';
+  }
+  function setRescueButtonState(state) {
+    if (state === 'hidden') { V5.rescueButtonVerify(rescueBtn, true); hideRescueButtonV5(); return; }
+    if (state === 'failed') { V5.rescueButtonVerify(rescueBtn, false); showRescueButtonV5(); return; }
+    if (state === 'recovering') {
+      V5.rescueButtonTap(rescueBtn);
+      var btn = document.getElementById('beatRescueBtn');
+      if (btn && rescueBtn.visible) {
+        btn.style.display = '';
+        btn.textContent = V5.rescueButtonText(rescueBtn.state, activeLang());
+      }
+      return;
+    }
+    V5.rescueButtonShow(rescueBtn);
+    showRescueButtonV5();
+  }
+
+  /* ------------------------------------------------------------------ S1: gesture resume */
+  var _gestureVerifyTimer = null;
+  function verifyBeatAudible() {
+    try {
+      var A = (typeof AudioApp !== 'undefined') ? AudioApp : null;
+      if (!A || !A.ctx) return false;
+      if (A.ctx.state !== 'running') return false;
+      if (!A.isPlaying) return false;
+      var t1 = window.__runproGestureAnchorCurrentTime;
+      if (typeof t1 === 'number' && !(A.ctx.currentTime > t1)) return false;
+      return true;
+    } catch (e) { return false; }
+  }
+
+  var coord = null; // RunProV5.Coordinator instance (installed below)
+  function resumeBeatFromGesture(source) {
+    try {
+      var now = Date.now();
+      if (typeof AppState === 'undefined' || !AppState.state || AppState.state.runStatus !== 'RUNNING') return { ok: false, reason: 'not-running' };
+      if (typeof beatIntentOn === 'function' ? !beatIntentOn() : false) return { ok: false, reason: 'no-intent' };
+      var A = (typeof AudioApp !== 'undefined') ? AudioApp : null;
+      if (!A) return { ok: false, reason: 'no-audio' };
+      var ctx = A.ctx;
+      if (ctx && ctx.state === 'running' && A.isPlaying) return { ok: true, reason: 'already-running' };
+      // Dedup: pointerdown + touchstart + click for a single tap must not re-anchor.
+      if (window.__runproLastGestureResumeAt && now - window.__runproLastGestureResumeAt < 500 && window.__runproGestureVerifyPending) {
+        ev('gesture.resume_dedup', source || 'tap');
+        return { ok: true, reason: 'deduped' };
+      }
+      window.__runproLastGestureResumeAt = now;
+      // Safari: do not rely on Wake Lock on iOS — replay the wake-lock video
+      // synchronously inside the gesture.
+      try {
+        var vid = document.getElementById('wakeLockVideo');
+        if (vid && vid.paused) { var vp = vid.play(); if (vp && vp.catch) vp.catch(function () {}); }
+      } catch (e) {}
+      // THE synchronous path: resume + re-anchor + ONE anchor beat, all inside
+      // this gesture's call stack. Nothing here awaits anything.
+      var engine = makeAudioEngineFacade();
+      var res = V5.syncGestureResume(engine);
+      try { window.__runproGestureAnchorCurrentTime = (A.ctx && A.ctx.currentTime) || 0; } catch (e) {}
+      window.__runproGestureResumeUntil = now + 500;
+      if (coord) coord.noteGestureResume();
+      setRescueButtonState('recovering');
+      ev('gesture.resume', (source || 'tap') + ' ok=' + res.ok + ' fresh=' + res.fresh + ' ctx=' + res.ctxState);
+      // Verification only (120 ms later, outside the gesture): it decides
+      // the button text, never does audio work.
+      window.__runproGestureVerifyPending = true;
+      if (_gestureVerifyTimer) { try { clearTimeout(_gestureVerifyTimer); } catch (e) {} }
+      _gestureVerifyTimer = setTimeout(function () {
+        _gestureVerifyTimer = null;
+        window.__runproGestureVerifyPending = false;
+        var ok = verifyBeatAudible();
+        if (ok) {
+          setRescueButtonState('hidden');
+          if (coord) coord.noteGestureVerified();
+          ev('gesture.verified', source || 'tap');
+        } else {
+          setRescueButtonState('failed');
+          if (coord) coord.noteGestureFailed();
+          ev('gesture.failed', source || 'tap');
+        }
+      }, 120);
+      return res;
+    } catch (e) {
+      ev('gesture.exception', String(e && e.message));
+      return { ok: false, reason: 'exception' };
+    }
+  }
+  window.__runproResumeBeatFromGesture = resumeBeatFromGesture;
+
+  /* ------------------------------------------------------------------ S1: coordinator rewire */
+  function coordinatorResumeAndReanchor() {
+    var ctx = (typeof AudioApp !== 'undefined' && AudioApp) ? AudioApp.ctx : null;
+    // 'interrupted' is treated exactly like 'closed': fresh context, synchronously.
+    if (ctx && (ctx.state === 'interrupted' || ctx.state === 'closed')) {
+      try { makeAudioEngineFacade().createContext(); ctx = AudioApp.ctx; } catch (e) {}
+    }
+    var p = (ctx && ctx.resume) ? ctx.resume() : Promise.resolve();
+    return Promise.resolve(p).then(function () {
+      if (typeof AudioApp !== 'undefined' && AudioApp) {
+        if (typeof AudioApp.hardReset === 'function') AudioApp.hardReset();
+        if (typeof AudioApp.start === 'function' && !AudioApp.isPlaying) AudioApp.start((typeof RunAcc !== 'undefined' && RunAcc.lastGaitBPM) || AudioApp.bpm || 120);
+      }
+      return true;
+    });
+  }
+  function installCoordinator() {
+    try {
+      var RC = window.__runproRecoveryCoordinator || window.RecoveryCoordinator; /* v5: the v2 patch block is an IIFE; the coordinator is only reachable via __runproRecoveryCoordinator */
+      if (!RC || typeof V5.Coordinator !== 'function') return false;
+      coord = new V5.Coordinator({
+        now: function () { return Date.now(); },
+        setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+        clearTimeout: function (id) { clearTimeout(id); },
+        resumeAndReanchor: coordinatorResumeAndReanchor,
+        audioTime: function () { try { return (AudioApp && AudioApp.ctx) ? AudioApp.ctx.currentTime : 0; } catch (e) { return 0; } },
+        verifyAudio: function (t0) {
+          var ctx2 = (typeof AudioApp !== 'undefined' && AudioApp) ? AudioApp.ctx : null;
+          return {
+            running: !!(ctx2 && ctx2.state === 'running'),
+            advancing: !!(ctx2 && ctx2.currentTime > t0 + 0.001),
+            playing: !!(typeof AudioApp !== 'undefined' && AudioApp && AudioApp.isPlaying)
+          };
+        },
+        showButton: showRescueButtonV5,
+        hideButton: hideRescueButtonV5,
+        log: function (k, d) { ev(k, d); }
+      });
+      window.__runproV5Coordinator = coord;
+      // Stop the old 1 s watchdog (started by the v2 patch boot) — the core
+      // coordinator's tick replaces it and can escape a wedge.
+      try { if (RC.watchdogTimer) { clearInterval(RC.watchdogTimer); RC.watchdogTimer = null; } } catch (e) {}
+      // Proxy state/attempt so any legacy reader sees the core state.
+      try {
+        Object.defineProperty(RC, 'state', { get: function () { return coord.state; }, set: function (v) { coord.state = v; }, configurable: true });
+        Object.defineProperty(RC, 'attempt', { get: function () { return coord.attempt; }, set: function (v) { coord.attempt = v; }, configurable: true });
+      } catch (e) {}
+      RC.request = function (reason) { return coord.request(reason); };
+      RC._tryStep = function (reason) { return coord._tryStep(reason); };
+      RC._attempt = function (reason) { return coord._attempt(reason); };
+      RC.startWatchdog = function () {
+        if (RC.watchdogTimer) return;
+        RC.watchdogTimer = setInterval(function () {
+          try {
+            if (typeof AppState === 'undefined' || !AppState.state) return;
+            if (AppState.state.runStatus !== 'RUNNING') return;
+            coord.watchdogTick();
+          } catch (e) {}
+        }, 1000);
+      };
+      RC._showRescueButton = showRescueButtonV5;
+      RC._hideRescueButton = hideRescueButtonV5;
+      RC.startWatchdog();
+      record('guard', 'v5 coordinator installed (resume timeout 1500ms, wedge escape 10s, gesture lock 500ms)');
+      return true;
+    } catch (e) {
+      record('violation', 'v5 coordinator install failed: ' + (e && e.message));
+      return false;
+    }
+  }
+
+  /* ------------------------------------------------------------------ boot */
+  try { wrapTriggerFlash(); } catch (e) {}
+  try { wrapSilenceGaitHub(); } catch (e) {}
+  try { installCoordinator(); } catch (e) {}
+  record('guard', 'v5 integration boot complete');
+})();
 </script>
 
 </body>
