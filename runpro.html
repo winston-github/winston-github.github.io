@@ -8,7 +8,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <title>Pro Treadmill OS - Tactical Edition (v6.0 / runpro_v6 automatic restore)</title>
+    <title>Pro Treadmill OS - Tactical Edition (v7.0 / runpro_v7 safe-area long-press-delete)</title>
     <script id="runpro-v6-audio-session">
 /* S4: iOS Safari WebAudio defaults to the ambient session, muted by the
    Ring/Silent switch. Assert playback before any AudioContext exists. */
@@ -8622,33 +8622,6 @@ if (document.readyState === 'loading') {
     } catch (e) {}
   }
 
-  /* ---- Fueling + Lock visible buttons (N7/N8, INV-14). ---- */
-  function addRunButtons() {
-    try {
-      var host = document.getElementById('runMusicPanel') || document.querySelector('#run-view .run-controls') || document.body;
-      if (!host || document.getElementById('v3FuelBtn')) return;
-      var mk = function (id, labelZh, labelEn, fn) {
-        var b = document.createElement('button'); b.id = id; b.type = 'button';
-        b.textContent = activeLang() === 'en' ? labelEn : labelZh;
-        b.style.cssText = 'min-height:38px;padding:6px 12px;border-radius:10px;border:1px solid #444;background:#222;color:#fff;font-weight:700;margin:4px;';
-        b.addEventListener('click', fn); return b;
-      };
-      var bar = document.createElement('div'); bar.id = 'v3RunButtons'; bar.style.cssText = 'display:flex;flex-wrap:wrap;justify-content:center;';
-      bar.appendChild(mk('v3FuelBtn', '補給', 'Fuel', function () {
-        try { if (window.App && typeof App.openModal === 'function') App.openModal('fuelingModal'); else document.getElementById('fuelingModal').style.display = 'flex'; } catch (e) { notify(t('補給視窗無法開啟', 'Fuel window cannot open')); }
-      }));
-      bar.appendChild(mk('v3LockBtn', '鎖定畫面', 'Lock', function () {
-        try {
-          if (window.App && typeof App.setupFortressLock === 'function') { App.setupFortressLock(); notify(t('畫面已鎖定', 'Screen locked')); }
-          else if (window.AppState) { AppState.state.isScreenLocked = true; notify(t('畫面已鎖定', 'Screen locked')); }
-        } catch (e) { notify(t('鎖定失敗', 'Lock failed')); }
-      }));
-      // Insert near the run controls if possible, otherwise at the end of run view.
-      var anchor = document.getElementById('run-view') || host;
-      anchor.appendChild(bar);
-    } catch (e) {}
-  }
-
   /* ---- Delete-runner: unhide the existing control (R21-7), wire confirm + fallback. ---- */
   function fixDeleteRunner() {
     try {
@@ -8662,38 +8635,6 @@ if (document.readyState === 'loading') {
           if (b && window.AppState && Object.keys(AppState.state.profiles || {}).length > 1) b.style.display = '';
         } catch (e) {}
       }, 2000);
-    } catch (e) {}
-  }
-
-  /* ---- Per-record history delete (N9): add a delete button to each history card. ---- */
-  function fixHistoryDelete() {
-    try {
-      document.addEventListener('click', function (e) {
-        var del = e.target && e.target.closest ? e.target.closest('[data-v3-delete-record]') : null;
-        if (!del) return;
-        var id = del.getAttribute('data-v3-delete-record');
-        var lang = activeLang();
-        if (!confirm(lang === 'en' ? 'Delete this record? This cannot be undone.' : '刪除這筆紀錄？此操作無法復原。')) return;
-        try {
-          if (window.DB && typeof DB.deleteHist === 'function') { DB.deleteHist(id); notify(t('已刪除紀錄', 'Record deleted')); }
-          else if (window.DB && typeof DB.clearHist === 'function') { notify(t('單筆刪除不支援，請使用清除全部', 'Per-record delete is not supported, use Clear All')); }
-          else { var card = del.closest('.hist-activity-card, .hist-card, [data-hist-id]'); if (card) card.remove(); notify(t('已刪除紀錄（僅畫面）', 'Record removed from view')); }
-        } catch (err) { notify(t('刪除失敗', 'Delete failed')); }
-      }, true);
-      // Inject buttons when history opens.
-      var obs = new MutationObserver(function () {
-        try {
-          document.querySelectorAll('#historyModal .hist-activity-card, #historyModal [data-hist-id]').forEach(function (card) {
-            if (card.querySelector('[data-v3-delete-record]')) return;
-            var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-v3-delete-record', card.getAttribute('data-hist-id') || card.id || 'record');
-            b.textContent = activeLang() === 'en' ? 'Delete' : '刪除';
-            b.style.cssText = 'float:right;color:#ff453a;background:none;border:1px solid #ff453a;border-radius:8px;padding:4px 8px;font-size:12px;';
-            card.appendChild(b);
-          });
-        } catch (e) {}
-      });
-      var hm = document.getElementById('historyModal');
-      if (hm) obs.observe(hm, { childList: true, subtree: true });
     } catch (e) {}
   }
 
@@ -8764,7 +8705,7 @@ if (document.readyState === 'loading') {
 
   function boot() {
     wrapSave(); wrapBlueprint(); wrapSwitchRunner(); wrapNewRunner(); wrapShare(); wrapTCX();
-    fixVolume(); addRunButtons(); fixDeleteRunner(); fixHistoryDelete(); fixI18nAndNumpad(); fixPreflight(); fixInterruptionRetry();
+    fixVolume(); fixDeleteRunner(); fixI18nAndNumpad(); fixPreflight(); fixInterruptionRetry();
     // Re-apply DOM fixes when the view changes.
     setInterval(function () { fixVolume(); fixDeleteRunner(); }, 3000);
   }
@@ -9891,6 +9832,232 @@ var watchdog=setInterval(function(){
 window.__runproV6Watchdog=watchdog;
 removeAnyRescueElement();
 ev('v6.boot','automatic restore, no rescue button');
+})();
+</script>
+
+<style id="runpro-v7-style">
+.modal-overlay{padding-top:calc(8px + env(safe-area-inset-top, 0px));padding-right:calc(8px + env(safe-area-inset-right, 0px));padding-bottom:calc(8px + env(safe-area-inset-bottom, 0px));padding-left:calc(8px + env(safe-area-inset-left, 0px));box-sizing:border-box}
+.modal-box{max-height:calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px)}
+.modal-header{padding-top:14px}
+#summaryModal{padding:0!important}
+#summaryModal .modal-header{padding-top:59px;padding-top:calc(12px + env(safe-area-inset-top, 0px));padding-left:calc(20px + env(safe-area-inset-left, 0px));padding-right:calc(12px + env(safe-area-inset-right, 0px))}
+#historyModal .modal-header,#runnerModal .modal-header,#interruptionModal .modal-header{padding-top:calc(10px + env(safe-area-inset-top, 0px))}
+.fm-tabs{padding-top:57px;padding-top:calc(10px + env(safe-area-inset-top, 0px))}
+#timeModal .modal-box{margin-top:env(safe-area-inset-top, 0px)}
+.modal-title{min-width:0}.modal-header-actions{gap:8px!important}.btn-icon{min-width:44px!important;min-height:44px!important;width:44px!important;height:44px!important;flex:none}
+#topNotification.show{top:calc(10px + env(safe-area-inset-top, 0px))!important}
+#numpadOverlay{padding-bottom:env(safe-area-inset-bottom, 0px)}
+.fortress-lock,#splashScreen,#warpOverlay{padding-top:calc(16px + env(safe-area-inset-top, 0px));padding-bottom:calc(16px + env(safe-area-inset-bottom, 0px));padding-left:env(safe-area-inset-left, 0px);padding-right:env(safe-area-inset-right, 0px);box-sizing:border-box}
+.modal-footer{padding-bottom:calc(15px + env(safe-area-inset-bottom, 0px))}
+.hist-item{position:relative;-webkit-touch-callout:none}
+.hist-item.v7-show-trash{padding-right:64px!important;outline:1px solid rgba(255,69,58,.65);outline-offset:-1px}
+.v7-trash-btn{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:44px;height:44px;min-width:44px;min-height:44px;display:none;align-items:center;justify-content:center;background:rgba(255,69,58,.14);border:1px solid var(--neon-red,#ff453a);border-radius:12px;cursor:pointer;padding:0;z-index:3}
+.hist-item.v7-show-trash .v7-trash-btn{display:flex}
+.v7-trash-btn svg{width:24px;height:24px;fill:var(--neon-red,#ff453a);pointer-events:none}
+.v7-trash-btn:active{transform:translateY(-50%) scale(.92)}
+</style>
+<script id="runpro-v7-deterministic-core">
+(function(root){
+'use strict';
+var LONG_PRESS_MS=500, MOVE_CANCEL_PX=10;
+var TRASH_SVG='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
+function shouldCancelLongPress(dx,dy){dx=+dx||0;dy=+dy||0;return Math.sqrt(dx*dx+dy*dy)>MOVE_CANCEL_PX;}
+function evaluatePress(durationMs,movedPx){return (+durationMs>=LONG_PRESS_MS)&&!(+movedPx>MOVE_CANCEL_PX);}
+function matchRecord(row,sel){
+  if(!row||!sel)return false;
+  if(sel.runnerName!=null&&row.runnerName!==sel.runnerName)return false;
+  if(sel.id!=null&&row.id!=null)return String(row.id)===String(sel.id);
+  if(sel.date!=null&&sel.ms!=null)return String(row.date)===String(sel.date)&&String(row.ms)===String(sel.ms);
+  return false;
+}
+function deleteFromRows(rows,sel){
+  rows=Array.isArray(rows)?rows:[];
+  var idx=-1;
+  for(var i=0;i<rows.length;i++){if(matchRecord(rows[i],sel)){idx=i;break;}}
+  if(idx===-1)return{ok:false,reason:'not-found-or-runner-mismatch',rows:rows.slice(),removed:null};
+  var out=rows.slice();var removed=out.splice(idx,1)[0];
+  return{ok:true,reason:'deleted',rows:out,removed:removed};
+}
+function totals(rows){
+  rows=Array.isArray(rows)?rows:[];
+  var km=0,ms=0,kcal=0;
+  rows.forEach(function(h){km+=+h.distKm||0;ms+=+h.ms||0;kcal+=(+h.fCal||0)+(+h.cCal||0);});
+  return{runs:rows.length,distKm:km,ms:ms,kcal:kcal,avgPaceSecPerKm:(km>0&&ms>0)?(ms/1000/km):null};
+}
+var api={VERSION:'7.0',LONG_PRESS_MS:LONG_PRESS_MS,MOVE_CANCEL_PX:MOVE_CANCEL_PX,TRASH_SVG:TRASH_SVG,
+  shouldCancelLongPress:shouldCancelLongPress,evaluatePress:evaluatePress,matchRecord:matchRecord,
+  deleteFromRows:deleteFromRows,totals:totals};
+root.RunProV7=api;
+if(typeof module!=='undefined'&&module.exports)module.exports=api;
+})(typeof window!=='undefined'?window:globalThis);
+</script>
+<script id="runpro-v7-integration">
+(function(){
+'use strict';
+var V7=window.RunProV7; if(!V7)return;
+try{
+  var standalone=(window.navigator&&window.navigator.standalone===true)||
+    (window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);
+  document.documentElement.classList.toggle('v7-standalone',!!standalone);
+}catch(e){}
+function dbRef(){try{return (typeof DB!=='undefined')?DB:null;}catch(e){return null;}}
+function lang(){try{var p=(typeof AppState!=='undefined')&&AppState.state.profiles[AppState.state.activeP];return p&&p.lang==='en'?'en':'zh';}catch(e){return 'zh';}}
+function notify(zh,en){try{if(typeof NotificationManager!=='undefined')NotificationManager.show(lang()==='en'?en:zh,false);}catch(e){}}
+function removeRunButtons(){['v3RunButtons','v3FuelBtn','v3LockBtn'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});}
+removeRunButtons();
+try{var clearBtn=document.querySelector('[data-action="clear-history"]');
+  if(clearBtn){clearBtn.setAttribute('aria-label','Clear all history');clearBtn.title='Clear all history';}}catch(e){}
+function deleteHistOne(sel){
+  return new Promise(function(resolve){
+    try{
+      var db=dbRef();if(!db||!db.db||!sel||!sel.runnerName)return resolve({ok:false,reason:'db-unavailable'});
+      var tx=db.db.transaction('history','readwrite'),st=tx.objectStore('history'),done=false;
+      var finish=function(r){if(!done){done=true;resolve(r);}};
+      var pendingOk=null;tx.oncomplete=function(){if(pendingOk)finish(pendingOk);};tx.onerror=function(){finish({ok:false,reason:'tx-error'});};
+      tx.onabort=function(){finish({ok:false,reason:'tx-abort'});};
+      if(sel.id!=null){
+        var getReq=st.get(isNaN(+sel.id)?sel.id:+sel.id);
+        getReq.onsuccess=function(){
+          var row=getReq.result;
+          if(!row)return finish({ok:false,reason:'not-found'});
+          if(row.runnerName!==sel.runnerName)return finish({ok:false,reason:'runner-mismatch'});
+          var delReq=st.delete(row.id);
+          delReq.onsuccess=function(){pendingOk={ok:true,removed:row};};
+          delReq.onerror=function(){finish({ok:false,reason:'delete-error'});};
+        };
+        getReq.onerror=function(){finish({ok:false,reason:'get-error'});};
+      }else{
+        var found=false,removedRow=null;
+        st.openCursor().onsuccess=function(e){
+          var cursor=e.target.result;
+          if(!cursor){if(found)pendingOk={ok:true,removed:removedRow};else finish({ok:false,reason:'not-found'});return;}
+          if(!found&&V7.matchRecord(cursor.value,sel)){found=true;removedRow=cursor.value;cursor.delete();}
+          cursor.continue();
+        };
+      }
+    }catch(err){resolve({ok:false,reason:String(err&&err.message||err)});}
+  });
+}
+try{var _db=dbRef();if(_db&&!_db.deleteHistOne)_db.deleteHistOne=deleteHistOne;}catch(e){}
+var histCache={runner:null,rows:[]};
+try{
+  var _db2=dbRef();
+  if(_db2&&typeof _db2.getHist==='function'&&!_db2.getHist._v7){
+    var origGetHist=_db2.getHist;
+    var wrapped=function(runnerName){
+      return Promise.resolve(origGetHist.call(_db2,runnerName)).then(function(rows){
+        histCache={runner:runnerName,rows:Array.isArray(rows)?rows:[]};
+        setTimeout(annotateHistoryItems,0);
+        return rows;
+      });
+    };
+    wrapped._v7=true;_db2.getHist=wrapped;
+  }
+}catch(e){}
+function annotateHistoryItems(){
+  try{
+    var sel=document.getElementById('histRunnerSelect');
+    var runner=sel?sel.value:histCache.runner;
+    document.querySelectorAll('#historyContent .hist-item').forEach(function(item){
+      var idx=+item.getAttribute('data-idx');
+      var row=(histCache.runner===runner&&Number.isInteger(idx))?histCache.rows[idx]:null;
+      if(row){
+        if(row.id!=null)item.setAttribute('data-hist-id',String(row.id));
+        item.setAttribute('data-hist-date',String(row.date));
+        item.setAttribute('data-hist-ms',String(row.ms));
+        item.setAttribute('data-hist-runner',String(row.runnerName||runner));
+      }
+      if(!item.querySelector('.v7-trash-btn')){
+        var b=document.createElement('button');
+        b.type='button';b.className='v7-trash-btn';
+        b.setAttribute('aria-label',lang()==='en'?'Delete this record':'刪除這筆紀錄');
+        b.innerHTML=V7.TRASH_SVG;
+        item.appendChild(b);
+      }
+    });
+  }catch(e){}
+}
+try{
+  var hc=document.getElementById('historyContent');
+  if(hc&&window.MutationObserver){
+    var obs=new MutationObserver(function(){annotateHistoryItems();});
+    obs.observe(hc,{childList:true,subtree:false});
+  }
+}catch(e){}
+var press=null,suppressNextClick=false,suppressClearTimer=null,deleteInFlight=false;
+function hideAllTrash(except){
+  document.querySelectorAll('#historyContent .hist-item.v7-show-trash').forEach(function(it){
+    if(it!==except)it.classList.remove('v7-show-trash');
+  });
+}
+function cancelPress(){if(press&&press.timer)clearTimeout(press.timer);press=null;}
+window.addEventListener('pointerdown',function(e){
+  try{
+    var trash=e.target&&e.target.closest?e.target.closest('.v7-trash-btn'):null;
+    if(trash)return;
+    var item=e.target&&e.target.closest?e.target.closest('#historyContent .hist-item'):null;
+    if(!item){hideAllTrash(null);return;}
+    cancelPress();
+    var startX=e.clientX||0,startY=e.clientY||0;
+    press={item:item,x:startX,y:startY,timer:setTimeout(function(){
+      if(!press||press.item!==item)return;
+      hideAllTrash(item);
+      item.classList.add('v7-show-trash');
+      suppressNextClick=true;
+      try{if(navigator.vibrate)navigator.vibrate(15);}catch(err){}
+      press=null;
+    },V7.LONG_PRESS_MS)};
+  }catch(err){}
+},{capture:true,passive:true});
+window.addEventListener('pointermove',function(e){
+  if(!press)return;
+  if(V7.shouldCancelLongPress((e.clientX||0)-press.x,(e.clientY||0)-press.y))cancelPress();
+},{capture:true,passive:true});
+window.addEventListener('pointerup',function(){cancelPress();if(suppressNextClick){clearTimeout(suppressClearTimer);suppressClearTimer=setTimeout(function(){suppressNextClick=false;},1000);}},{capture:true,passive:true});
+window.addEventListener('pointercancel',cancelPress,{capture:true,passive:true});
+document.addEventListener('scroll',cancelPress,{capture:true,passive:true});
+document.addEventListener('contextmenu',function(e){
+  if(e.target&&e.target.closest&&e.target.closest('#historyContent .hist-item'))e.preventDefault();
+},{capture:true});
+window.addEventListener('click',function(e){
+  try{
+    var trash=e.target&&e.target.closest?e.target.closest('.v7-trash-btn'):null;
+    if(trash){
+      e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+      var item=trash.closest('.hist-item');if(!item||deleteInFlight)return;
+      var sel={id:item.getAttribute('data-hist-id'),date:item.getAttribute('data-hist-date'),
+        ms:item.getAttribute('data-hist-ms'),runnerName:item.getAttribute('data-hist-runner')};
+      if(sel.id==null||sel.id==='')sel.id=null;
+      var msg=lang()==='en'?'Delete this record? This cannot be undone.':'刪除這筆紀錄？此操作無法復原。';
+      if(!window.confirm(msg)){item.classList.remove('v7-show-trash');return;}
+      deleteInFlight=true;
+      deleteHistOne(sel).then(function(result){
+        deleteInFlight=false;
+        if(result&&result.ok){
+          notify('已刪除紀錄','Record deleted');
+          try{
+            var sum=document.getElementById('summaryModal');
+            if(sum&&sum.classList.contains('show')&&window.App&&String(window.App.summaryHistoryDate)===String(sel.date)){
+              window.App.closeModal('summaryModal');
+            }
+          }catch(err){}
+          if(window.App&&typeof window.App.openHistory==='function')window.App.openHistory({migrate:false});
+          else item.remove();
+        }else{
+          notify('刪除失敗，請重試','Delete failed, please retry');
+          item.classList.remove('v7-show-trash');
+        }
+      });
+      return;
+    }
+    if(suppressNextClick&&e.target&&e.target.closest&&e.target.closest('#historyContent .hist-item')){
+      e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+      suppressNextClick=false;
+    }
+  }catch(err){}
+},{capture:true});
+window.__RUNPRO_V7__={VERSION:'7.0',deleteHistOne:deleteHistOne,annotateHistoryItems:annotateHistoryItems,
+  removeRunButtons:removeRunButtons,hideAllTrash:hideAllTrash};
 })();
 </script>
 
