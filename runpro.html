@@ -8,8 +8,14 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <title>Pro Treadmill OS - Tactical Edition (v5.0 / runpro_v5 deterministic rebuild)</title>
-    <style>
+    <title>Pro Treadmill OS - Tactical Edition (v6.0 / runpro_v6 automatic restore)</title>
+    <script id="runpro-v6-audio-session">
+/* S4: iOS Safari WebAudio defaults to the ambient session, muted by the
+   Ring/Silent switch. Assert playback before any AudioContext exists. */
+window.__runproAssertPlaybackSession=function(){try{if(navigator.audioSession&&navigator.audioSession.type!=='playback')navigator.audioSession.type='playback';return !!(navigator.audioSession&&navigator.audioSession.type==='playback');}catch(e){return false;}};
+window.__runproAssertPlaybackSession();
+</script>
+<style>
         :root { 
             --bg-dark: #000000; --bg-card: #111111; --bg-overlay: rgba(0,0,0,0.85); 
             --neon-green: #32D74B; --neon-yellow: #FFD60A; --neon-red: #FF453A; --neon-blue: #0A84FF; --neon-purple: #BF5AF2; --neon-cyan: #64D2FF;
@@ -2687,11 +2693,11 @@ class AudioEngine {
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
         if (this.ctx && this.ctx.state !== 'closed' && this.ctx.state !== 'interrupted' && this.masterGain && this.duckGain) { /* v5 S1: 'interrupted' needs a fresh context, exactly like 'closed' */
             this.isUnlocked = true;
-            if (this.ctx.state === 'suspended') { try { const p=this.ctx.resume(); p?.catch?.(()=>{}); } catch(_){} }
+            if (this.ctx.state === 'suspended') { try { window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); const p=this.ctx.resume(); p?.catch?.(()=>{}); } catch(_){} }
             return true;
         }
         try {
-            clearTimeout(this.pollTimer); this.pollTimer=null;
+            clearTimeout(this.pollTimer); this.pollTimer=null; window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession();
             this.ctx = new AC(); this.duckGain = this.ctx.createGain(); this.masterGain = this.ctx.createGain();
             this.duckGain.connect(this.masterGain); this.masterGain.connect(this.ctx.destination);
             this.masterGain.gain.value = this.isMuted ? 0 : 1; this.duckGain.gain.value = this.isDucking ? .25 : 1;
@@ -2703,7 +2709,7 @@ class AudioEngine {
     async recoverAfterBackground(userGesture=false) {
         const wasArmed=this.isArmed, wasPlaying=(typeof window!=='undefined'&&window.__runproBeatIntent===true)||this.isPlaying, bpm=this.bpm||120; /* v2.0 I-01: recover from intent, not from the flag stop() cleared */
         if (!this.ctx || this.ctx.state==='closed' || this.ctx.state==='interrupted') { this.isUnlocked=false; if(!this.unlock()) return false; } /* v5 S1: 'interrupted' exactly like 'closed' */
-        try { if(this.ctx.state!=='running') await this.ctx.resume(); } catch(e) { if(!userGesture)return false; }
+        try { window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); if(this.ctx.state!=='running') await this.ctx.resume(); } catch(e) { if(!userGesture)return false; }
         if (!this.ctx || this.ctx.state!=='running') return false;
         clearTimeout(this.pollTimer); this.pollTimer=null; this.gunFired=false; this.beatCount=0; this.pendingSync=null;
         this.audioStartTime=this.ctx.currentTime; this.nextNoteTime=this.ctx.currentTime+.08; this.heartbeatNextTime=this.ctx.currentTime+.5;
@@ -2718,7 +2724,7 @@ class AudioEngine {
         // iOS requires resume() to start synchronously in the user-gesture call stack.
         // Attempt the unlock before debounce can short-circuit this reset.
         let resumePromise;
-        try { resumePromise = ctx.resume(); } catch (_) { resumePromise = null; }
+        try { window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); resumePromise = ctx.resume(); } catch (_) { resumePromise = null; }
         if (resumePromise && typeof resumePromise.catch === 'function') resumePromise.catch(() => {});
 
         // Re-anchor scheduling immediately to prevent backfilling stale beats after wake.
@@ -2747,7 +2753,7 @@ class AudioEngine {
     setBeatMute(mute) { this.isBeatMuted = mute; }
     start(bpm) {
         if (!this.isUnlocked) this.unlock(); this.bpm = bpm || 120; this.isArmed = true; this.gunFired = false; try { window.__runproBeatIntent = true; } catch (e) {} /* v2.0 I-01: beat intent survives stop() */
-        if (this.isPlaying) return; this.isPlaying = true; if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') this.ctx.resume(); /* v5 S1 */
+        if (this.isPlaying) return; this.isPlaying = true; if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') { window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); this.ctx.resume(); } /* v5 S1 + v6 S4 */
         let now = this.ctx.currentTime; this.audioStartTime = now; this.nextNoteTime = now + 0.05; this.heartbeatNextTime = now + 0.5; this.beatCount = 0;
         this.scheduler();
     }
@@ -4697,16 +4703,30 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
                lights, and a phase jump suppresses one frame instead of firing the
                wrong side. The old L5 wall-clock fallback is removed: it was unanchored
                and jumped arbitrarily when BPM changed. */
-            if (typeof window !== 'undefined' && window.RunProV5) {
+            if (typeof window !== 'undefined' && window.RunProV6) {
+                /* v6 S3: continuous step clock integrated from frame
+                   timestamps. accumMs advances in 1000 ms BgWorker steps;
+                   deriving phase from it aliases badly (at 120 BPM the
+                   phase is identical every second and never flashes). */
+                if (!this._v6Step) this._v6Step = window.RunProV6.newStepClock();
+                var _nowMs6 = (typeof ts === 'number' && isFinite(ts)) ? ts : performance.now();
+                try { var _ap6 = AudioApp.getVisualPhase();
+                    if (_ap6 !== null && this._v6LastAudioPhase === _ap6 && _nowMs6 - (this._v6AudioPhaseAt || 0) > 60000 / currentBPM && !this._v6FrozenLogged) {
+                        this._v6FrozenLogged = true;
+                        if (typeof logEvent === 'function') logEvent('gait.audio_frozen', 'audio phase stalled >1 beat; continuous step clock in use');
+                    } else if (_ap6 !== this._v6LastAudioPhase) { this._v6LastAudioPhase = _ap6; this._v6AudioPhaseAt = _nowMs6; this._v6FrozenLogged = false; }
+                } catch (e) {}
+                var _step6 = window.RunProV6.stepAdvance(this._v6Step, _nowMs6, currentBPM, true);
+                if (p.stepOn && _step6.flash) {
+                    this.triggerFlash(_step6.flash);
+                    try { if (window.__runproV6NoteFlash) window.__runproV6NoteFlash(_step6.flash, _step6.stepIndex, _nowMs6); } catch (e) {}
+                }
+            } else if (typeof window !== 'undefined' && window.RunProV5) {
                 if (!this._v5Gait) this._v5Gait = window.RunProV5.newGaitState();
                 var _audioPhase = null;
                 try { _audioPhase = AudioApp.getVisualPhase(); } catch (e) { _audioPhase = null; }
                 var _nowMs = (typeof ts === 'number' && isFinite(ts)) ? ts : performance.now();
                 var _gaitStep = window.RunProV5.gaitNext(this._v5Gait, AppState.state.accumMs || 0, currentBPM, _audioPhase, _nowMs);
-                if (_gaitStep.frozen && !this._v5Gait._frozenLogged) {
-                    this._v5Gait._frozenLogged = true;
-                    try { if (typeof logEvent === 'function') logEvent('gait.audio_frozen', 'audio phase stalled >1 beat; MasterClock phase in use'); } catch (e) {}
-                } else if (!_gaitStep.frozen) { this._v5Gait._frozenLogged = false; }
                 if (p.stepOn && _gaitStep.flash) this.triggerFlash(_gaitStep.flash);
             } else {
                 /* v5 core failed to load: keep the old L5 wall-clock fallback. */
@@ -6089,7 +6109,7 @@ host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;i
     /* v81: mixed-origin radio streams use native audio without crossOrigin. */
     function clampVolume(v){v=Number(v);return Number.isFinite(v)?Math.max(0,Math.min(1,v)):0}
     function effectiveVolume(){return isMusicMuted?0:clampVolume(maxMusicVolume)*clampVolume(duckFactor)}
-    function ensureMusicGraph(){if(!isIOSWebKit||audio!==gainAudio||musicGraphFailed)return false;try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return false;if(!musicCtx)musicCtx=new AC();if(!musicSource){gainAudio.crossOrigin='anonymous';musicSource=musicCtx.createMediaElementSource(gainAudio);musicGain=musicCtx.createGain();musicSource.connect(musicGain);musicGain.connect(musicCtx.destination)}if(musicCtx.state==='suspended')musicCtx.resume().catch(()=>{});return true}catch(e){musicGraphFailed=true;return false}
+    function ensureMusicGraph(){if(!isIOSWebKit||audio!==gainAudio||musicGraphFailed)return false;try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return false;if(!musicCtx){window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession();musicCtx=new AC();}if(!musicSource){gainAudio.crossOrigin='anonymous';musicSource=musicCtx.createMediaElementSource(gainAudio);musicGain=musicCtx.createGain();musicSource.connect(musicGain);musicGain.connect(musicCtx.destination)}if(musicCtx.state==='suspended')musicCtx.resume().catch(()=>{});return true}catch(e){musicGraphFailed=true;return false}
     }
     function syncVolumeUI(){vol.value=Math.round(maxMusicVolume*100);vol.style.setProperty('--rpm-volume-pct',Math.round(maxMusicVolume*100)+'%');muteIcon.innerHTML=(isMusicMuted||maxMusicVolume<=.0001)?OFF:ON;document.getElementById('rpmMute').setAttribute('aria-label',(isMusicMuted||maxMusicVolume<=.0001)?'Unmute':'Mute')}
     function applyMusicVolume(){const target=effectiveVolume();applyingVolume=true;const graph=ensureMusicGraph();try{audio.defaultMuted=false;if(graph&&musicGain){audio.muted=false;audio.volume=1;musicGain.gain.cancelScheduledValues(musicCtx.currentTime);musicGain.gain.setTargetAtTime(target,musicCtx.currentTime,.012)}else{audio.muted=target<=.0001;audio.volume=target}}catch(e){}applyingVolume=false;syncVolumeUI()}
@@ -6376,7 +6396,7 @@ var RecoveryCoordinator = {
 
         try {
             var t0 = ctx ? ctx.currentTime : 0;
-            var resumeP = (ctx && ctx.resume) ? ctx.resume() : Promise.resolve();
+            if(window.__runproAssertPlaybackSession)window.__runproAssertPlaybackSession(); var resumeP = (ctx && ctx.resume) ? ctx.resume() : Promise.resolve();
             Promise.resolve(resumeP).then(function () {
                 /* Re-anchor the beat and fire one audible anchor beat. */
                 try {
@@ -6452,36 +6472,8 @@ var RecoveryCoordinator = {
     },
 
     /* L6 — non-blocking gesture rescue button ("tap to restore beat"). */
-    _showRescueButton: function () {
-        var btn = $('beatRescueBtn');
-        if (btn) { btn.style.display = ''; return; }
-        try {
-            var b = document.createElement('button');
-            b.id = 'beatRescueBtn';
-            b.type = 'button';
-            b.textContent = '點此恢復節奏聲';
-            b.style.cssText = 'position:fixed;left:50%;bottom:86px;transform:translateX(-50%);z-index:99999;padding:10px 18px;border-radius:999px;border:1px solid #f59e0b;background:#1c1917;color:#fde68a;font-size:15px;font-weight:700;box-shadow:0 4px 18px rgba(0,0,0,.5);';
-            b.addEventListener('click', function () {
-                lastResumeGestureAt = nowMs();
-                try {
-                    var ctx = (typeof AudioApp !== 'undefined' && AudioApp) ? AudioApp.ctx : null;
-                    if (ctx && ctx.resume) ctx.resume();
-                    if (typeof AudioApp !== 'undefined' && AudioApp) {
-                        if (typeof AudioApp.hardReset === 'function') AudioApp.hardReset();
-                        if (typeof AudioApp.start === 'function' && !AudioApp.isPlaying) AudioApp.start((typeof RunAcc !== 'undefined' && RunAcc.lastGaitBPM) || AudioApp.bpm || 120);
-                    }
-                } catch (e) { /* ignore */ }
-                RecoveryCoordinator.state = 'IDLE';
-                RecoveryCoordinator.request('gesture-rescue');
-                RecoveryCoordinator._hideRescueButton();
-            });
-            document.body.appendChild(b);
-        } catch (e) { /* ignore */ }
-    },
-    _hideRescueButton: function () {
-        var btn = $('beatRescueBtn');
-        if (btn) btn.style.display = 'none';
-    }
+    _showRescueButton: function () { /* v6 S5: rescue button removed; automatic restore only */ },
+    _hideRescueButton: function () { /* v6 S5: nothing to hide */ }
 };
 window.__runproRecoveryCoordinator = RecoveryCoordinator;
 
@@ -8098,9 +8090,9 @@ if (document.readyState === 'loading') {
      hides it. Hiding it on failure is a defect. No new i18n keys: the
      three strings are bilingual literals in this core. */
   var RESCUE_TEXT = {
-    idle: { zh: '點此恢復節奏聲', en: 'Tap to restore beat' },
-    recovering: { zh: '恢復中…', en: 'Recovering…' },
-    failed: { zh: '仍無聲音，再點一次', en: 'Still no sound — tap again' }
+    idle: { zh: '', en: '' },
+    recovering: { zh: '', en: '' },
+    failed: { zh: '', en: '' }
   };
   function rescueButtonText(state, lang) {
     var s = RESCUE_TEXT[state] || RESCUE_TEXT.idle;
@@ -9317,7 +9309,7 @@ if (document.readyState === 'loading') {
           try { if (A.ctx && A.ctx.close) { var _c = A.ctx.close(); if (_c && _c.catch) _c.catch(function () {}); } } catch (e) {}
           try { clearTimeout(A.pollTimer); } catch (e) {}
           A.pollTimer = null;
-          var ctx = new AC();
+          if(window.__runproAssertPlaybackSession)window.__runproAssertPlaybackSession(); var ctx = new AC();
           var duck = ctx.createGain(), master = ctx.createGain();
           duck.connect(master); master.connect(ctx.destination);
           master.gain.value = A.isMuted ? 0 : 1;
@@ -9336,7 +9328,7 @@ if (document.readyState === 'loading') {
       resumeSync: function () {
         try {
           if (!A || !A.ctx || !A.ctx.resume) return null;
-          var p = A.ctx.resume();
+          if(window.__runproAssertPlaybackSession)window.__runproAssertPlaybackSession(); var p = A.ctx.resume();
           if (p && p.catch) p.catch(function () {});
           return p;
         } catch (e) { return null; }
@@ -9357,48 +9349,11 @@ if (document.readyState === 'loading') {
 
   /* ------------------------------------------------------------------ S1: rescue button */
   var rescueBtn = V5.newRescueButton();
-  function showRescueButtonV5() {
-    V5.rescueButtonShow(rescueBtn);
-    var btn = document.getElementById('beatRescueBtn');
-    if (btn && btn.dataset.v5 === '1') {
-      btn.style.display = '';
-      btn.textContent = V5.rescueButtonText(rescueBtn.state, activeLang());
-      return;
-    }
-    if (btn) { try { btn.remove(); } catch (e) {} }
-    try {
-      var b = document.createElement('button');
-      b.id = 'beatRescueBtn';
-      b.type = 'button';
-      b.dataset.v5 = '1';
-      b.textContent = V5.rescueButtonText(rescueBtn.state, activeLang());
-      b.style.cssText = 'position:fixed;left:50%;bottom:86px;transform:translateX(-50%);z-index:99999;padding:10px 18px;border-radius:999px;border:1px solid #f59e0b;background:#1c1917;color:#fde68a;font-size:15px;font-weight:700;box-shadow:0 4px 18px rgba(0,0,0,.5);';
-      b.addEventListener('click', function () {
-        ev('rescue.tap', 'button');
-        window.__runproResumeBeatFromGesture('button');
-      });
-      document.body.appendChild(b);
-    } catch (e) {}
+  function showRescueButtonV5() { /* v6 S5: button removed; automatic restore only */
+    try { document.querySelectorAll('button').forEach(function(b){ if(/RescueBtn$/.test(b.id||'')) b.remove(); }); } catch (e) {}
   }
-  function hideRescueButtonV5() {
-    var btn = document.getElementById('beatRescueBtn');
-    if (btn) btn.style.display = 'none';
-  }
-  function setRescueButtonState(state) {
-    if (state === 'hidden') { V5.rescueButtonVerify(rescueBtn, true); hideRescueButtonV5(); return; }
-    if (state === 'failed') { V5.rescueButtonVerify(rescueBtn, false); showRescueButtonV5(); return; }
-    if (state === 'recovering') {
-      V5.rescueButtonTap(rescueBtn);
-      var btn = document.getElementById('beatRescueBtn');
-      if (btn && rescueBtn.visible) {
-        btn.style.display = '';
-        btn.textContent = V5.rescueButtonText(rescueBtn.state, activeLang());
-      }
-      return;
-    }
-    V5.rescueButtonShow(rescueBtn);
-    showRescueButtonV5();
-  }
+  function hideRescueButtonV5() { showRescueButtonV5(); }
+  function setRescueButtonState(state) { /* v6: no button state; recovery is automatic */ }
 
   /* ------------------------------------------------------------------ S1: gesture resume */
   var _gestureVerifyTimer = null;
@@ -9478,7 +9433,7 @@ if (document.readyState === 'loading') {
     if (ctx && (ctx.state === 'interrupted' || ctx.state === 'closed')) {
       try { makeAudioEngineFacade().createContext(); ctx = AudioApp.ctx; } catch (e) {}
     }
-    var p = (ctx && ctx.resume) ? ctx.resume() : Promise.resolve();
+    if(window.__runproAssertPlaybackSession)window.__runproAssertPlaybackSession(); var p = (ctx && ctx.resume) ? ctx.resume() : Promise.resolve();
     return Promise.resolve(p).then(function () {
       if (typeof AudioApp !== 'undefined' && AudioApp) {
         if (typeof AudioApp.hardReset === 'function') AudioApp.hardReset();
@@ -9547,6 +9502,395 @@ if (document.readyState === 'loading') {
   try { wrapSilenceGaitHub(); } catch (e) {}
   try { installCoordinator(); } catch (e) {}
   record('guard', 'v5 integration boot complete');
+})();
+</script>
+
+<script id="runpro-v6-deterministic-core">
+/* RunPro v6 - Deterministic Core (pure logic, no DOM).
+ * S3: continuous step clock integrated from frame timestamps (accumMs is
+ *     1000 ms-quantised by BgWorker and must never drive flash phase).
+ * S4: navigator.audioSession.type='playback' asserted before every
+ *     AudioContext create/resume (iOS ambient session is muted by the
+ *     Ring/Silent switch; playback is not).
+ * S5: no rescue button anywhere; recovery is automatic with indefinite
+ *     slow retry while RUNNING, gated off in every other lifecycle state.
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.RunProV6 = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
+  var VERSION = '6.0';
+  var MI_KM = 1.609344;
+  var AUTO_RETRY_MS = 3000;
+  var BACKOFF_MS = [0, 300, 700, 1500, 3000];
+  function isNum(x){return typeof x==='number'&&Number.isFinite(x);}
+  function clamp(v,lo,hi){return Math.min(hi,Math.max(lo,v));}
+  function assertPlaybackSession(nav, orderLog){
+    try{
+      if(orderLog) orderLog.push('audioSession:playback');
+      if(nav && nav.audioSession){
+        if(nav.audioSession.type!=='playback') nav.audioSession.type='playback';
+        return nav.audioSession.type==='playback';
+      }
+    }catch(e){}
+    return false;
+  }
+  function hasPlaybackSession(nav){ try{return !!(nav&&nav.audioSession);}catch(e){return false;} }
+  function newStepClock(){return {beats:0,lastTs:null,lastFlashAt:-Infinity,lastFlashSide:null,stepIndex:0,flashCount:0,resyncs:0};}
+  function resetStepClock(s,nowMs,nextSide){
+    if(!s||typeof s!=='object')s=newStepClock();
+    var base=Math.ceil(s.beats||0);
+    if(nextSide==='left'&&base%2!==0)base++;
+    if(nextSide==='right'&&base%2===0)base++;
+    s.beats=base-0.001; s.lastTs=isNum(nowMs)?nowMs:null; s.resyncs++;
+    return s;
+  }
+  function stepAdvance(s,nowMs,bpm,running){
+    if(!s||typeof s!=='object')s=newStepClock();
+    if(!isNum(bpm)||bpm<=0)bpm=120; bpm=clamp(bpm,30,240);
+    if(!running){s.lastTs=null;return {flash:null,stepIndex:s.stepIndex,beats:s.beats,resynced:true,suppressed:false};}
+    if(!isNum(nowMs))nowMs=0;
+    if(s.lastTs===null||s.lastTs===undefined){s.lastTs=nowMs;return {flash:null,stepIndex:s.stepIndex,beats:s.beats,resynced:true,suppressed:false};}
+    var dt=nowMs-s.lastTs; s.lastTs=nowMs;
+    if(dt<0||dt>1000){s.resyncs++;return {flash:null,stepIndex:s.stepIndex,beats:s.beats,resynced:true,suppressed:true};}
+    var prevFloor=Math.floor(s.beats);
+    s.beats+=dt*bpm/60000;
+    var newFloor=Math.floor(s.beats);
+    if(newFloor>prevFloor){
+      s.stepIndex=newFloor;
+      var side=(newFloor%2===0)?'left':'right';
+      s.lastFlashSide=side; s.lastFlashAt=nowMs; s.flashCount++;
+      return {flash:side,stepIndex:newFloor,beats:s.beats,resynced:false,suppressed:false,crossed:newFloor-prevFloor};
+    }
+    return {flash:null,stepIndex:s.stepIndex,beats:s.beats,resynced:false,suppressed:false};
+  }
+  function flashStale(lastFlashAt,nowMs,bpm,runStartedAt){
+    if(!isNum(bpm)||bpm<=0)bpm=120;
+    var beatMs=60000/bpm;
+    var ref=(isNum(lastFlashAt)&&lastFlashAt>-Infinity)?lastFlashAt:runStartedAt;
+    if(!isNum(ref))return false;
+    return (nowMs-ref)>Math.max(1000,2.5*beatMs);
+  }
+  function alternatingSides(sides){
+    if(!Array.isArray(sides)||sides.length<2)return false;
+    for(var i=1;i<sides.length;i++)if(sides[i]===sides[i-1])return false;
+    return true;
+  }
+  function verifySoundAndFlash(audio,recentSides){
+    var sound=!!(audio&&audio.running&&audio.advancing&&audio.playing);
+    var flash=alternatingSides(recentSides);
+    return {sound:sound,flash:flash,ok:sound&&flash};
+  }
+  function lifecycleGate(status,beatIntent,stepOn){
+    var running=status==='RUNNING';
+    return {running:running,canRecover:running&&!!beatIntent,canFlash:running&&!!stepOn,
+      canBeat:running&&!!beatIntent,mustReset:!running&&status!=='PAUSED'&&status!=='PRE_FLIGHT'};
+  }
+  function AutoRecovery(fx){this.fx=fx||{};this.state='IDLE';this.attempt=0;this._timer=null;this._gen=0;}
+  AutoRecovery.prototype._log=function(k,d){try{if(this.fx.log)this.fx.log(k,d);}catch(e){}};
+  AutoRecovery.prototype._clear=function(){if(this._timer!==null&&this._timer!==undefined){try{this.fx.clearTimeout(this._timer);}catch(e){}this._timer=null;}};
+  AutoRecovery.prototype.request=function(reason){
+    if(this.state==='RECOVERING'||this.state==='AUTO_RETRY')return false;
+    if(this.fx.shouldRun&&!this.fx.shouldRun()){this.state='IDLE';return false;}
+    this.state='RECOVERING';this.attempt=0;this._gen++;
+    this._log('v6.recover.request',reason||'auto');this._schedule(0,reason);return true;
+  };
+  AutoRecovery.prototype._schedule=function(delay,reason){
+    var self=this,gen=this._gen;this._clear();
+    this._timer=this.fx.setTimeout(function(){self._timer=null;if(self._gen!==gen)return;self._attempt(reason);},delay);
+  };
+  AutoRecovery.prototype._attempt=function(reason){
+    var self=this,gen=this._gen;
+    if(this.fx.shouldRun&&!this.fx.shouldRun()){this.cancel('not-running');return;}
+    var done=false;
+    function finish(ok){
+      if(done||self._gen!==gen)return;done=true;
+      if(ok){self.state='VERIFIED';self.attempt=0;self._log('v6.recover.verified',reason);self._clear();
+        self._timer=self.fx.setTimeout(function(){self._timer=null;if(self.state==='VERIFIED')self.state='IDLE';},15000);}
+      else{self.attempt++;var delay=self.attempt<BACKOFF_MS.length?BACKOFF_MS[self.attempt]:AUTO_RETRY_MS;
+        self.state=self.attempt<BACKOFF_MS.length?'RECOVERING':'AUTO_RETRY';
+        self._log('v6.recover.retry',reason+' attempt='+self.attempt+' delay='+delay);self._schedule(delay,reason);}
+    }
+    try{var p=this.fx.attempt?this.fx.attempt(reason):false;
+      if(p&&typeof p.then==='function')p.then(function(v){finish(!!v);},function(){finish(false);});
+      else finish(!!p);
+    }catch(e){finish(false);}
+  };
+  AutoRecovery.prototype.cancel=function(reason){this._gen++;this._clear();this.state='IDLE';this.attempt=0;this._log('v6.recover.cancel',reason||'end');};
+  AutoRecovery.prototype.reset=AutoRecovery.prototype.cancel;
+  AutoRecovery.prototype.pendingTimers=function(){return (this._timer===null||this._timer===undefined)?0:1;};
+  var TAP_TARGETS={btnFabLeft:'left-black-hole',fabFlashLeft:'left-black-hole',
+    btnFabRight:'right-black-hole',fabFlashRight:'right-black-hole',
+    cadenceWakeZone:'cadence-black-area',cadenceChoiceRow:'cadence-black-area',
+    cadenceFloatStage:'cadence-black-area',cadenceTrace:'cadence-black-area'};
+  function tapTargetKind(id,className){
+    if(id&&TAP_TARGETS[id])return TAP_TARGETS[id];
+    if(className&&String(className).indexOf('cadence-choice')!==-1)return 'cadence-black-area';
+    return null;
+  }
+  function syncGestureResumeV6(engine,nav,orderLog){
+    if(!engine||typeof engine!=='object')return {ok:false,reason:'no-engine'};
+    assertPlaybackSession(nav,orderLog);
+    var oldState=null;try{oldState=engine.ctx?engine.ctx.state:null;}catch(e){}
+    var fresh=false;
+    if(!engine.ctx||oldState==='closed'||oldState==='interrupted'){
+      assertPlaybackSession(nav,orderLog);
+      var ctx=null;try{ctx=engine.createContext();}catch(e){}
+      if(orderLog)orderLog.push('createContext');
+      if(ctx){try{engine.ctx=ctx;}catch(e){}fresh=true;}
+      else return {ok:false,reason:'no-context',fresh:false,ctxState:oldState};
+    }
+    var ctx2=engine.ctx;if(!ctx2)return {ok:false,reason:'no-context',fresh:fresh};
+    assertPlaybackSession(nav,orderLog);
+    var resumed=false;
+    try{if(ctx2.state!=='running'){engine.resumeSync();resumed=true;if(orderLog)orderLog.push('resume');}}catch(e){}
+    var now=0;try{now=ctx2.currentTime;}catch(e){}
+    if(!isNum(now))now=0;
+    try{engine.audioStartTime=now;engine.nextNoteTime=now+0.05;engine.heartbeatNextTime=now+0.5;
+      engine.beatCount=0;engine.pendingSync=null;engine.gunFired=true;engine.isPlaying=true;engine.isArmed=true;
+      if(engine.setBeatIntent)engine.setBeatIntent(true);}catch(e){}
+    try{engine.fireAnchorBeat(now+0.05);if(orderLog)orderLog.push('anchor');}catch(e){}
+    try{if(engine.startScheduler)engine.startScheduler();}catch(e){}
+    var st=null;try{st=ctx2.state;}catch(e){}
+    return {ok:true,fresh:fresh,ctxState:st,resumed:resumed,anchoredAt:now};
+  }
+  return {VERSION:VERSION,MI_KM:MI_KM,AUTO_RETRY_MS:AUTO_RETRY_MS,BACKOFF_MS:BACKOFF_MS,
+    assertPlaybackSession:assertPlaybackSession,hasPlaybackSession:hasPlaybackSession,
+    newStepClock:newStepClock,resetStepClock:resetStepClock,stepAdvance:stepAdvance,
+    flashStale:flashStale,alternatingSides:alternatingSides,verifySoundAndFlash:verifySoundAndFlash,
+    lifecycleGate:lifecycleGate,AutoRecovery:AutoRecovery,TAP_TARGETS:TAP_TARGETS,
+    tapTargetKind:tapTargetKind,syncGestureResumeV6:syncGestureResumeV6};
+});
+</script>
+
+<script id="runpro-v6-integration">
+/* RunPro v6 integration: automatic sound+flash restore, no rescue button.
+ * Tap targets found in the v5 DOM: #btnFabLeft/#fabFlashLeft (left black
+ * hole), #btnFabRight/#fabFlashRight (right black hole), and the cadence
+ * five-choice black area #cadenceWakeZone + #cadenceFloatStage /
+ * #cadenceChoiceRow (.cadence-choice x5) + #cadenceTrace. Force-restore is
+ * an ADDITIONAL pointerdown effect; primary tap functions are not replaced
+ * (left cycles gait state, right toggles voice/state, wake zone shows the
+ * five choices, a choice selects its offset, trace selects state 3). Only
+ * when sound/flash is actually down (or gait state < 4) does a black-hole
+ * tap first re-assert gait state 4, so the restore can take effect; the
+ * primary handler still runs afterwards. */
+(function(){
+'use strict';
+if(typeof window==='undefined'||!window.RunProV6)return;
+var V6=window.RunProV6;
+var log=window.__RUNPRO_V6__=window.__RUNPRO_V6__||{version:'6.0',events:[],violations:[],guards:[]};
+function ev(k,d){try{log.events.push({at:Date.now(),kind:k,detail:String(d||'')});if(log.events.length>300)log.events.shift();}catch(e){}
+  try{if(typeof logEvent==='function')logEvent(k,d);}catch(e){}}
+function assertPlayback(){try{return V6.assertPlaybackSession(navigator);}catch(e){return false;}}
+window.__runproAssertPlaybackSession=assertPlayback;
+assertPlayback();
+
+function status(){try{return AppState.state.runStatus;}catch(e){return 'STOPPED';}}
+function profile(){try{return AppState.state.profiles[AppState.state.activeP]||{};}catch(e){return {};}}
+function beatIntent(){try{return window.__runproBeatIntent===true||!!profile().beatOn;}catch(e){return false;}}
+function audioDown(){
+  try{var A=(typeof AudioApp!=='undefined')?AudioApp:null;if(!A||!A.ctx)return true;
+    return A.ctx.state!=='running'||!A.isPlaying;}catch(e){return true;}
+}
+var recentSides=[];window.__runproV6RecentFlashSides=recentSides;
+var lastFlashAtPerf=-Infinity,lastStepIndex=-1,runSeenAt=0,lastAutoAttemptAt=0,lastStatus=status();
+window.__runproV6LastFlashAt=function(){return lastFlashAtPerf;};
+window.__runproV6NoteFlash=function(side,stepIndex,ts){
+  lastFlashAtPerf=(typeof ts==='number')?ts:performance.now();lastStepIndex=stepIndex;
+  if(recentSides[recentSides.length-1]!==side){recentSides.push(side);if(recentSides.length>8)recentSides.shift();}
+};
+function flashDown(){
+  var p=profile();if(!p.stepOn)return false;
+  var bpm=(typeof RunAcc!=='undefined'&&RunAcc.lastGaitBPM>0)?RunAcc.lastGaitBPM:((typeof AudioApp!=='undefined'&&AudioApp.bpm)||120);
+  return V6.flashStale(lastFlashAtPerf,performance.now(),bpm,runSeenAt||performance.now());
+}
+function removeAnyRescueElement(){
+  try{var els=document.querySelectorAll('button');for(var i=0;i<els.length;i++){
+    if(/RescueBtn$/.test(els[i].id||''))els[i].remove();}}catch(e){}
+}
+function clearStrikes(){
+  try{if(window.__runproClearStrikesAtomic)window.__runproClearStrikesAtomic();}catch(e){}
+  try{document.querySelectorAll('.fab-flash-layer.strike,.run-big-val .dot.strike,.run-big-val.strike-all').forEach(function(el){
+    el.classList.remove('strike');el.classList.remove('strike-all');el.style.opacity='';});}catch(e){}
+}
+function resetStepClockInApp(nextSide){
+  try{var app=window.App;if(app){if(!app._v6Step)app._v6Step=V6.newStepClock();
+    V6.resetStepClock(app._v6Step,performance.now(),nextSide);}}catch(e){}
+}
+function immediateFlash(side){
+  try{var app=window.App;if(app&&typeof app.triggerFlash==='function'){
+    app.triggerFlash(side);window.__runproV6NoteFlash(side,lastStepIndex+1,performance.now());return true;}}catch(e){}
+  return false;
+}
+/* Silent-audio fallback for Safari without navigator.audioSession:
+   a looping silent <audio> element (not muted by the Ring/Silent switch)
+   started inside a user gesture. Only used when audioSession is absent. */
+var silentEl=null;
+function startSilentFallback(){
+  try{
+    if(V6.hasPlaybackSession(navigator))return false;
+    if(!silentEl){
+      silentEl=document.createElement('audio');silentEl.loop=true;silentEl.preload='auto';
+      silentEl.setAttribute('playsinline','');silentEl.style.display='none';
+      // 0.1s of silence, 8kHz mono WAV.
+      silentEl.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+      document.body.appendChild(silentEl);
+    }
+    var p=silentEl.play();if(p&&p.catch)p.catch(function(){});
+    ev('v6.silent_fallback','started');return true;
+  }catch(e){return false;}
+}
+function stopSilentFallback(){try{if(silentEl){silentEl.pause();}}catch(e){}}
+
+var auto=null;
+function attemptRestore(reason){
+  assertPlayback();
+  if(status()!=='RUNNING')return false;
+  var p=profile();
+  // Re-assert gait state 4 so both sound and flash are enabled by default.
+  try{var app=window.App;
+    if(app&&typeof app.getFabState==='function'&&app.getFabState(p)<4){
+      app.setFabState(p,4);if(app.saveData)app.saveData();app.setFabMode('NORMAL');
+      ev('v6.gait_state','re-asserted 4 ('+reason+')');
+    }}catch(e){}
+  try{window.__runproBeatIntent=true;}catch(e){}
+  var wasAudioDown=audioDown(),wasFlashDown=flashDown();
+  if(wasAudioDown&&typeof window.__runproResumeBeatFromGesture==='function'){
+    window.__runproResumeBeatFromGesture('v6-auto:'+reason);
+  }
+  if(wasFlashDown||wasAudioDown){
+    var next=recentSides[recentSides.length-1]==='left'?'right':'left';
+    resetStepClockInApp(next==='left'?'right':'left');
+    immediateFlash(next);
+  }
+  // Verify BOTH after a short window; the AutoRecovery loop retries
+  // indefinitely (backoff, then every 3s) until both are verified.
+  return new Promise(function(resolve){
+    setTimeout(function(){
+      var A=(typeof AudioApp!=='undefined')?AudioApp:null;
+      var t0=window.__runproGestureAnchorCurrentTime;
+      var v=V6.verifySoundAndFlash({
+        running:!!(A&&A.ctx&&A.ctx.state==='running'),
+        advancing:!!(A&&A.ctx&&(typeof t0!=='number'||A.ctx.currentTime>t0)),
+        playing:!!(A&&A.isPlaying)},recentSides.slice(-4));
+      ev('v6.verify',reason+' sound='+v.sound+' flash='+v.flash);
+      resolve(v.ok||(!wasAudioDown&&!wasFlashDown));
+    },350);
+  });
+}
+function ensureAuto(){
+  if(auto)return auto;
+  auto=new V6.AutoRecovery({
+    setTimeout:function(fn,ms){return setTimeout(fn,ms);},
+    clearTimeout:function(id){clearTimeout(id);},
+    shouldRun:function(){return status()==='RUNNING'&&beatIntent();},
+    attempt:function(reason){return attemptRestore(reason);},
+    log:function(k,d){ev(k,d);}
+  });
+  window.__runproV6AutoRecovery=auto;return auto;
+}
+function requestAutoRestore(reason){
+  assertPlayback();removeAnyRescueElement();
+  if(status()!=='RUNNING')return false;
+  return ensureAuto().request(reason);
+}
+window.__runproV6RequestAutoRestore=requestAutoRestore;
+function forceRestore(source){
+  // Synchronous, inside the tap gesture: playback session first.
+  assertPlayback();startSilentFallback();
+  ev('v6.force_restore_tap',source);
+  if(status()!=='RUNNING')return {ok:false,reason:'not-running'};
+  var p=profile();
+  try{var app=window.App;
+    if(app&&(audioDown()||flashDown()||(typeof app.getFabState==='function'&&app.getFabState(p)<4))){
+      app.setFabState(p,4);if(app.saveData)app.saveData();app.setFabMode('NORMAL');
+    }}catch(e){}
+  try{window.__runproBeatIntent=true;}catch(e){}
+  var res=null;
+  if(typeof window.__runproResumeBeatFromGesture==='function')
+    res=window.__runproResumeBeatFromGesture('v6-tap:'+source);
+  var next=recentSides[recentSides.length-1]==='left'?'right':'left';
+  resetStepClockInApp(next==='left'?'right':'left');
+  immediateFlash(next);
+  requestAutoRestore('tap:'+source);
+  return res||{ok:true,reason:'flash-resynced'};
+}
+window.__runproV6ForceRestore=forceRestore;
+
+function onReturn(reason){
+  assertPlayback();removeAnyRescueElement();
+  if(status()==='RUNNING')requestAutoRestore(reason);
+  else if(status()!=='PAUSED'&&status()!=='PRE_FLIGHT')onRunEnded(reason);
+}
+function onRunEnded(reason){
+  try{if(auto)auto.cancel(reason||'end');}catch(e){}
+  try{var RC=window.__runproRecoveryCoordinator;if(RC){RC.state='IDLE';RC.attempt=0;
+    if(RC.timer){clearTimeout(RC.timer);RC.timer=null;}}}catch(e){}
+  try{var c=window.__runproV5Coordinator;if(c){c._gen++;c._clear('_timer');c._clear('_verifyTimer');
+    c._clear('_resumeTimer');c._clear('_idleTimer');c.state='IDLE';c.attempt=0;}}catch(e){}
+  clearStrikes();removeAnyRescueElement();stopSilentFallback();
+  recentSides.length=0;lastFlashAtPerf=-Infinity;runSeenAt=0;
+  ev('v6.lifecycle_reset',reason||'end');
+}
+window.__runproV6OnRunEnded=onRunEnded;
+
+/* Gate the legacy coordinator: never recover outside RUNNING. */
+try{var RC0=window.__runproRecoveryCoordinator;
+  if(RC0&&typeof RC0.request==='function'&&!RC0.request._v6){
+    var origReq=RC0.request;
+    var gated=function(reason){assertPlayback();removeAnyRescueElement();
+      if(status()!=='RUNNING'){ev('v6.recovery_gated',reason+' status='+status());return false;}
+      var r=origReq.call(RC0,reason);requestAutoRestore(reason);return r;};
+    gated._v6=true;RC0.request=gated;
+  }}catch(e){}
+
+/* Tap targets: additional pointerdown effect, primary handlers untouched. */
+function wireTap(id){
+  try{var el=document.getElementById(id);if(!el||el.dataset.v6Tap==='1')return false;
+    el.dataset.v6Tap='1';
+    el.addEventListener('pointerdown',function(){forceRestore(id);},{capture:true,passive:true});
+    return true;}catch(e){return false;}
+}
+['btnFabLeft','btnFabRight','cadenceWakeZone','cadenceChoiceRow','cadenceFloatStage','cadenceTrace'].forEach(wireTap);
+window.__runproV6WireTapTargets=function(){
+  return ['btnFabLeft','btnFabRight','cadenceWakeZone','cadenceChoiceRow','cadenceFloatStage','cadenceTrace'].map(wireTap);};
+
+/* Any tap while RUNNING also re-asserts the playback session (S4) and,
+   if sound/flash is down, force-restores - the old file's safety net. */
+document.addEventListener('pointerdown',function(){
+  assertPlayback();
+  if(status()==='RUNNING'&&(audioDown()||flashDown()))forceRestore('any-tap');
+},{capture:true,passive:true});
+document.addEventListener('visibilitychange',function(){if(!document.hidden)onReturn('visibility');});
+window.addEventListener('pageshow',function(){onReturn('pageshow');});
+window.addEventListener('focus',function(){onReturn('focus');});
+
+/* Watchdog: lifecycle transitions + sound/flash health, every 500 ms. */
+var watchdog=setInterval(function(){
+  try{
+    var st=status();
+    if(st!==lastStatus){
+      ev('v6.status',lastStatus+'->'+st);
+      if(st==='RUNNING'){runSeenAt=performance.now();assertPlayback();requestAutoRestore('status-running');}
+      else if(st!=='PAUSED'&&st!=='PRE_FLIGHT')onRunEnded('status-'+st);
+      lastStatus=st;
+    }
+    removeAnyRescueElement();
+    if(st!=='RUNNING')return;
+    if(!runSeenAt)runSeenAt=performance.now();
+    assertPlayback();
+    var now=Date.now();
+    if((audioDown()||flashDown())&&now-lastAutoAttemptAt>=3000){
+      lastAutoAttemptAt=now;requestAutoRestore('watchdog');
+    }
+  }catch(e){}
+},500);
+window.__runproV6Watchdog=watchdog;
+removeAnyRescueElement();
+ev('v6.boot','automatic restore, no rescue button');
 })();
 </script>
 
