@@ -4855,7 +4855,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         if (cS >= 15000 && cS < 17000 && !AppState.state.isTimeWarping) {
             let key=`${safeM}:${Math.floor(ms/1000)}`;
             if(this.lastFuelPromptKey.split(':')[0]!==String(safeM)) {
-                let due=(AppState.state.fuelingPlans[safeM]||[]).filter(f=>!f.executed&&!f.promptHandled);
+                let due=(AppState.state.fuelingPlans[safeM]||[]).filter(f=>!f.executed&&!f.skipped&&!f.promptHandled);
                 if(due.length){this.lastFuelPromptKey=key;this.fuelPromptQueue=due.map(f=>({item:f,planMinute:safeM}));this._presentNextFuelPrompt();}
             }
         }
@@ -5054,7 +5054,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     }
 
     openFuelingModal(targetMin, scheduledItem = null) {
-        if (targetMin === -1 && AppState.state.runStatus !== 'STOPPED') {
+        if (targetMin === -1 && (AppState.state.runStatus === 'RUNNING' || AppState.state.runStatus === 'PAUSED')) {
             targetMin = Math.min(Math.floor(AppState.state.accumMs / 60000), Math.max(0, AppState.state.snapshot.length - 1));
             this.fmState.executeNow = true;
         } else this.fmState.executeNow = false;
@@ -9294,7 +9294,7 @@ window.__RUNPRO_V19__={VERSION:'19.0'};
 })();
 </script>
 <style id="runpro-v23-style">
-/* v23 fueling: state menu, carry line above headers, mix note */
+/* v24 fueling: session-scoped flags, auto-heal, escape hatch (v23 menu/carry) */
 #v20FuelGroup .accordion-content{display:none}
 #v20FuelGroup .accordion-content.open{display:block}
 .v20-summary{color:var(--gray,#8e8e93);font-size:.78rem;font-weight:600;margin-left:6px;white-space:nowrap}
@@ -9342,7 +9342,7 @@ window.__RUNPRO_V19__={VERSION:'19.0'};
 .dial-window{min-width:0;overflow:hidden}
 @media(max-width:360px){.v22-fuel-name{font-size:.88rem}.v20-summary{display:block;margin:2px 0 0}.v22-abbrev{font-size:.72rem}.v22-abbrev-btn{max-width:38%}}
 </style>
-<script id="runpro-v23-integration">
+<script id="runpro-v24-integration">
 /* runpro v23 fueling: state-dependent long-press menu is the sole
    control surface. Deleted: 3-segment modes, wizard, preview card,
    header long-press, personal label, mixed-carb checkbox. Engine D,
@@ -9389,7 +9389,9 @@ planActual:'補給計畫 vs 實際',scheduled:'排定',taken:'已吃',skipped:'�
 learn:'依你過去 {n} 次紀錄調整',
 extended:'跑程延長，已延伸補給排程',lateShift:'已順延後續補給',
 presetSaved:'{c}預設已儲存',switchAria:'{c}自動補給開關',dragTo:'第 {m} 分鐘',
-offKeep:'{c}已關閉，現有系統筆保留；長按分鐘可清除'},
+offKeep:'{c}已關閉，現有系統筆保留；長按分鐘可清除',
+resetTaken:'重置為未服用',healed:'已修復 {n} 筆異常狀態',
+resetDone:'已重置第 {m} 分鐘{c}為未服用'},
 en:{group:'Fueling Plan',gel:'Gel',bcaa:'BCAA',min:'Electrolytes',on:'on',off:'off',
 footer:'Long-press a minute on the board to add fuel or auto-schedule',
 product:'Product',save:'Save',cancel:'Cancel',addAt:'Minute {m} · Add fuel',
@@ -9430,7 +9432,9 @@ planActual:'Fuel Plan vs Actual',scheduled:'Scheduled',taken:'Taken',skipped:'Sk
 learn:'Adjusted from your past {n} runs',
 extended:'Plan extended; fuel schedule extended',lateShift:'Subsequent fuel shifted',
 presetSaved:'{c} preset saved',switchAria:'{c} auto-fueling switch',dragTo:'Minute {m}',
-offKeep:'{c} off; existing system entries kept. Long-press a minute to clear'}};
+offKeep:'{c} off; existing system entries kept. Long-press a minute to clear',
+resetTaken:'Reset to not taken',healed:'Repaired {n} inconsistent entries',
+resetDone:'Reset {c} at minute {m} to not taken'}};
 function lang(){try{return AppState.state.profiles[AppState.state.activeP].lang==='en'?'en':'zh';}catch(e){return 'zh';}}
 function t(k){return STR[lang()][k]||k;}
 function catName(c){return c==='GEL'?t('gel'):c==='BCAA'?t('bcaa'):t('min');}
@@ -9448,8 +9452,86 @@ function fp(p){p=p||prof();if(!p.fuelPlan||typeof p.fuelPlan!=='object')p.fuelPl
 function plans(){if(!AppState.state.fuelingPlans)AppState.state.fuelingPlans={};return AppState.state.fuelingPlans;}
 function entries(){var out=[];var pl=plans();Object.keys(pl).forEach(function(m){(pl[m]||[]).forEach(function(f,i){out.push({min:+m,idx:i,f:f});});});
  return out.sort(function(a,b){return a.min-b.min;});}
-function save(){try{window.App&&App.saveData&&App.saveData();}catch(e){} syncStore();}
-function syncStore(){try{var f=fp();f.plans=JSON.parse(JSON.stringify(plans()));}catch(e){}}
+/* v24 state-machine integrity: owner is identity (system/anchor/manual),
+   executed/skipped/promptHandled are run-session flags only. */
+var planOwner=null,lastStatus=null;
+function status(){return AppState.state.runStatus;}
+function inRun(){var st=status();return st==='RUNNING'||st==='PAUSED';}
+function preRun(){var st=status();return st==='STOPPED'||st==='PRE_FLIGHT';}
+function planKey(){var p=prof();return (p.tTime||0)+'|'+(p.lastProg||0)+'|'+(p.lastCat||'');}
+function stamp(f){if(f)f.sessionId=fp().sessionId||null;}
+function stripFlags(f){var ch=!!(f.executed||f.skipped||f.promptHandled
+  ||f.dismissedAt||f.executedAt||f.sessionId||f._mergedWith);
+  f.executed=false;delete f.skipped;delete f.promptHandled;
+  delete f.dismissedAt;delete f.executedAt;delete f.sessionId;
+  delete f._mergedWith;delete f.baseOwner;return ch;}
+function heal(opts){opts=opts||{};var pre=preRun(),n=0,T=+prof().tTime||0;
+  if(pre&&opts.adopt&&!Object.keys(plans()).length&&fp().plans
+     &&Object.keys(fp().plans).length)
+    AppState.state.fuelingPlans=JSON.parse(JSON.stringify(fp().plans));
+  var pl=plans(),sess=fp().sessionId||null;
+  if(inRun()&&!sess){var st=entries().filter(function(e){return e.f.sessionId;});
+    if(st.length){sess=st[0].f.sessionId;fp().sessionId=sess;}}
+  Object.keys(pl).forEach(function(m){var min=+m;
+    if(!Number.isInteger(min)||min<0||min>2880||!Array.isArray(pl[m])){
+      n+=Array.isArray(pl[m])?pl[m].length:1;delete pl[m];return;}
+    var seen={};pl[m]=pl[m].filter(function(f){
+      if(!f||CATS.indexOf(f.type)<0){n++;return false;}
+      if(f.owner==='system'){var k=JSON.stringify(f);
+        if(seen[k]){n++;return false;}seen[k]=1;}
+      if(pre&&f.owner==='system'&&T&&min>=T){n++;return false;}return true;});
+    if(!pl[m].length)delete pl[m];});
+  if(pre&&T>0)Object.keys(pl).forEach(function(m){ /* beyond manual/anchor:
+      clamp to last minute so it stays visible/deletable, never invisible */
+    if(+m>=T){var mv=pl[m];delete pl[m];
+      if(!pl[T-1])pl[T-1]=[];pl[T-1]=pl[T-1].concat(mv);n+=mv.length;}});
+  entries().forEach(function(e){var f=e.f,ch=false;
+    if(f.owner!=='system'&&f.owner!=='anchor'&&f.owner!=='manual'){
+      f.owner=(f.baseOwner==='anchor'||f.baseOwner==='system')
+        ?f.baseOwner:'manual';ch=true;}
+    if(pre)ch=stripFlags(f)||ch;
+    else if(inRun()&&(f.executed||f.skipped||f.promptHandled)){
+      if(f.sessionId&&sess&&f.sessionId!==sess)ch=stripFlags(f)||ch;
+      else if(!f.sessionId&&sess){f.sessionId=sess;ch=true;}}
+    if(ch)n++;});
+  var pk=planKey(),seenV={},vb=fp().vetoes.length;
+  fp().vetoes=fp().vetoes.filter(function(v){
+    if(!v||CATS.indexOf(v.type)<0||!Number.isFinite(+v.min)
+       ||+v.min<0||+v.min>2880)return false;
+    if(!v.planKey)v.planKey=pk;
+    if(v.planKey!==pk)return false;
+    var k=v.type+':'+v.min;if(seenV[k])return false;seenV[k]=1;return true;
+  }).slice(-200);
+  n+=Math.max(0,vb-fp().vetoes.length);
+  if(n>0){planOwner=AppState.state.activeP;syncStore();
+    try{window.App&&App.flushProfileData&&App.flushProfileData();}catch(e){}
+    if(opts.notify)toast(t('healed').replace('{n}',n),null,6000);}
+  return n;}
+function watchState(){var st=status(),ap=AppState.state.activeP;
+  if(planOwner&&ap!==planOwner){ /* bypass switch: load that runner's plan */
+    planOwner=ap;var f=fp();
+    AppState.state.fuelingPlans=f.plans?JSON.parse(JSON.stringify(f.plans)):{};
+    heal({notify:true});syncStore();
+    try{App.flushProfileData();}catch(e){}
+    refreshSettings();rerender();lastStatus=st;return;}
+  if(!planOwner)planOwner=ap;
+  if(lastStatus&&st!==lastStatus){
+    if(st==='STOPPED'){fp().sessionId=null;heal({notify:true});hideToast();}
+    else if(lastStatus==='STOPPED'&&(st==='PRE_FLIGHT'||st==='RUNNING')){
+      var restoring=AppState.state.accumMs>0; /* LiveState restore, not new run */
+      heal({notify:!restoring});
+      if(!restoring||!fp().sessionId)
+        fp().sessionId='s'+Date.now().toString(36)
+          +Math.random().toString(36).slice(2,8);
+      syncStore();try{App.flushProfileData();}catch(e){}}
+    else if(inRun())heal({});}
+  lastStatus=st;}
+function save(){syncStore();
+  try{window.App&&App.saveData&&App.saveData();}catch(e){}}
+function syncStore(){try{
+  if(planOwner&&planOwner!==AppState.state.activeP)return; /* never cross-write */
+  planOwner=AppState.state.activeP;
+  fp().plans=JSON.parse(JSON.stringify(plans()));}catch(e){}}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function fmtMin(m){m=Math.max(0,Math.round(m));return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');}
 function shortName(f){var n=(f&&f.product&&typeof f.product==='object')?f.product[lang()]:String((f&&f.product)||'');
@@ -9564,9 +9646,10 @@ function toast(msg,actions,ms){
  el.querySelectorAll('[data-v20-act]').forEach(function(btn){btn.onclick=function(){
    el.classList.remove('show');var a=(actions||[])[+btn.dataset.v20Act];if(a&&a.fn)a.fn();};});
  clearTimeout(toastTimer);toastTimer=setTimeout(function(){el.classList.remove('show');},ms||7000);}
-function undoable(msg,snapshot){
+function undoable(msg,snapshot,onUndo){
  toast(msg,[{label:t('undo'),fn:function(){
-   AppState.state.fuelingPlans=JSON.parse(snapshot);save();rerender();}}],7000);}
+   AppState.state.fuelingPlans=JSON.parse(snapshot);
+   heal({});if(onUndo)onUndo();save();rerender();}}],7000);}
 function snapshotPlans(){return JSON.stringify(plans());}
 
 
@@ -9775,7 +9858,7 @@ function reportFill(fill,snap,replaceFrom){
  if(r.added>0||r.removed>0)undoable(msg,snap);
  else toast(msg,null,6000); /* zero change: accounting only, no undo */
  return r.added;}
-function autoSchedule(){
+function autoSchedule(){heal({notify:true});
  if(!CATS.some(function(c){return fp().on[c];})){
    toast(t('allOff'),null,4000);return 0;}
  var snap=snapshotPlans(),fill=computeFill(null,null,null);
@@ -9787,7 +9870,7 @@ function clearSystem(){
  CATS.forEach(function(c){removed+=removeSystem(c);});
  save();rerender();
  undoable(t('cleared').replace('{n}',removed),snap);return removed;}
-function refillFrom(fromMin,anchorCat,anchorMin){
+function refillFrom(fromMin,anchorCat,anchorMin){heal({notify:true});
  var snap=snapshotPlans();
  var fill=computeFill(anchorCat||null,anchorMin==null?null:anchorMin,fromMin);
  return reportFill(fill,snap,fromMin);}
@@ -9802,14 +9885,15 @@ function decorate(){
  document.querySelectorAll('.fuel-item-row').forEach(function(row){
    var min=+row.dataset.min,idx=+row.dataset.fidx;
    var f=(plans()[min]||[])[idx];if(!f)return;
-   if(!f.owner)f.owner=f.executed?'executed':'manual';
+   if(f.owner!=='system'&&f.owner!=='anchor'&&f.owner!=='manual')
+     f.owner=(f.baseOwner==='anchor'||f.baseOwner==='system')?f.baseOwner:'manual';
    row.dataset.owner=f.owner;
    row.classList.toggle('v20-system',f.owner==='system');
    row.classList.toggle('v20-ghost',!!f.ghost);
    var main=row.querySelector('.fuel-item-main');
    if(main&&!main.querySelector('.v20-owner-mark')){
      var mark=document.createElement('span');mark.className='v20-owner-mark';
-     mark.innerHTML=f.owner==='anchor'?'<svg viewBox="0 0 24 24" aria-label="anchor"><path d="M12 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm1 7.5V20a7 7 0 0 0 6-6h-2a5 5 0 0 1-3 4.6V9.5h3v-2h-8v2h3v9.1A5 5 0 0 1 9 14H7a7 7 0 0 0 6 6V9.5z" transform="scale(.92)"/></svg>'
+     mark.innerHTML=!f.executed&&f.owner==='anchor'?'<svg viewBox="0 0 24 24" aria-label="anchor"><path d="M12 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm1 7.5V20a7 7 0 0 0 6-6h-2a5 5 0 0 1-3 4.6V9.5h3v-2h-8v2h3v9.1A5 5 0 0 1 9 14H7a7 7 0 0 0 6 6V9.5z" transform="scale(.92)"/></svg>'
        :f.executed?'<svg viewBox="0 0 24 24" aria-label="done"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>':'';
      if(mark.innerHTML)main.appendChild(mark);}
    var T=(AppState.state.snapshot||[]).length;
@@ -9829,7 +9913,8 @@ function updateCarry(){
    if(badge)badge.style.display='none';}
  var counts={GEL:0,BCAA:0,MINERALS:0};
  entries().forEach(function(e){
-   if(!e.f.executed&&!e.f.skipped&&counts[e.f.type]!=null)counts[e.f.type]++;});
+   if((preRun()||(!e.f.executed&&!e.f.skipped))&&counts[e.f.type]!=null)
+     counts[e.f.type]++;});
  var parts=CATS.filter(function(c){return counts[c]>0;})
   .map(function(c){return catName(c)+'×'+counts[c];});
  host.textContent=parts.length?parts.join('・'):t('carryEmpty');}
@@ -9898,7 +9983,7 @@ function openAddPanel(min,cat,mode){
 function minuteMenuSpec(min){
  var f=fp(),sysN=systemCount();
  var anyOn=CATS.some(function(c){return f.on[c];});
- var past=running()&&min<nowMin();
+ var past=inRun()&&min<nowMin();
  var spec={title:t('minTitle').replace('{m}',min),
    entries:entries().filter(function(e){return e.min===min;})
      .map(function(e){return{label:entryLabel(e.min,e.idx),
@@ -9921,6 +10006,7 @@ function minuteMenuSpec(min){
    label:t('menuClear').replace('{n}',sysN),danger:true,fn:clearSystem});
  return spec;}
 function minuteMenu(x,y,min){
+ if(heal({notify:true}))rerender();
  var spec=minuteMenuSpec(min);
  spec.entries=spec.entries.map(function(en){
    return{label:en.label,fn:function(){entryMenu(x,y,en.min,en.idx);}};});
@@ -9928,15 +10014,20 @@ function minuteMenu(x,y,min){
 function entryMenuSpec(min,idx){
  var f=(plans()[min]||[])[idx];if(!f)return null;
  var title=entryLabel(min,idx),sysN=systemCount();
- if(f.executed||f.owner==='executed')
+ if(f.executed||f.owner==='executed'){
+   if(preRun())return{title:title,info:t('takenAt').replace('{m}',min),
+     entries:[],items:[
+       {label:t('resetTaken'),fn:function(){resetEntry(min,idx);}},
+       {label:t('menuDel'),danger:true,
+         fn:function(){deleteEntry(min,idx);}}]};
    return{title:title,info:t('takenAt').replace('{m}',min),
-     entries:[],items:[]};
+     entries:[],items:[]};}
  if(f.skipped)
    return{title:title,info:t('skippedInfo'),entries:[],items:[
      {label:t('unskip'),fn:function(){unskipEntry(min,idx);}},
      {label:t('menuDel'),danger:true,
        fn:function(){deleteEntry(min,idx);}}]};
- var past=running()&&min<nowMin(),future=running()&&min>nowMin();
+ var past=inRun()&&min<nowMin(),future=inRun()&&min>nowMin();
  var items=[{label:t('editThis'),
    fn:function(){editEntry({min:min,idx:idx,f:f});}}];
  if(f.owner==='system'&&!past)
@@ -9959,35 +10050,56 @@ function entryMenuSpec(min,idx){
      fn:clearSystem});
  return{title:title,entries:[],items:items};}
 function entryMenu(x,y,min,idx){
+ if(heal({notify:true}))rerender();
  var spec=entryMenuSpec(min,idx);if(spec)showMenu(x,y,spec);}
+function resetEntry(min,idx){
+ var f=(plans()[min]||[])[idx];if(!f)return;
+ if(f.owner!=='system'&&f.owner!=='anchor'&&f.owner!=='manual')
+   f.owner=(f.baseOwner==='anchor'||f.baseOwner==='system')?f.baseOwner:'manual';
+ stripFlags(f);save();rerender();
+ toast(t('resetDone').replace('{m}',min).replace('{c}',catName(f.type)),null,4000);}
 function takeEntryNow(min,idx){
- var pl=plans(),f=(pl[min]||[])[idx];if(!f||f.executed)return;
+ var pl=plans(),f=(pl[min]||[])[idx];if(!f||f.executed||!inRun())return;
  var snap=snapshotPlans(),nm=nowMin();
  pl[min].splice(idx,1);if(!pl[min].length)delete pl[min];
- f.executed=true;f.owner='executed';
+ f.executed=true;f.executedAt=Date.now();stamp(f);
  delete f.skipped;delete f.promptHandled;
  if(!pl[nm])pl[nm]=[];pl[nm].push(f);
+ var logEntry=null;
+ try{var pn=typeof f.product==='object'?f.product.en:String(f.product||'');
+   App._ingestFuel(f.type,f.brand,pn,+f.val1||0,+f.val2||0);
+   logEntry=AppState.state.fuelLog[AppState.state.fuelLog.length-1];
+   App._updateBatteryUI();}catch(e){}
  save();rerender();
- undoable(t('tookNow').replace('{m}',nm).replace('{c}',catName(f.type)),snap);}
+ undoable(t('tookNow').replace('{m}',nm).replace('{c}',catName(f.type)),snap,
+   function(){try{if(logEntry&&!logEntry.aborted){logEntry.aborted=true;
+     if(logEntry.type==='GEL')RunAcc.undigestedCarbs=
+       Math.max(0,RunAcc.undigestedCarbs-(+logEntry.val1||0));
+     App._updateBatteryUI();}}catch(e){}});}
 function skipEntry(min,idx){
- var f=(plans()[min]||[])[idx];if(!f||f.executed||f.skipped)return;
+ var f=(plans()[min]||[])[idx];if(!f||f.executed||f.skipped||!inRun())return;
  var snap=snapshotPlans();
- f.skipped=true;f.promptHandled=true;
- fp().vetoes.push({type:f.type,min:min}); /* refill must not re-add it */
+ f.skipped=true;f.promptHandled=true;stamp(f);
+ fp().vetoes.push({type:f.type,min:min,planKey:planKey()});
  fp().learn.skipped=(fp().learn.skipped||0)+1;
  save();rerender();
  undoable(t('skippedDone').replace('{m}',min)
-   .replace('{c}',catName(f.type)),snap);}
+   .replace('{c}',catName(f.type)),snap,function(){
+   fp().vetoes=fp().vetoes.filter(function(v){
+     return !(v.type===f.type&&v.min===min);});
+   fp().learn.skipped=Math.max(0,(fp().learn.skipped||1)-1);});}
 function unskipEntry(min,idx){
  var f=(plans()[min]||[])[idx];if(!f||!f.skipped)return;
  var snap=snapshotPlans();
- delete f.skipped;delete f.promptHandled;
+ delete f.skipped;delete f.promptHandled;delete f.sessionId;
  fp().vetoes=fp().vetoes.filter(function(v){
    return !(v.type===f.type&&v.min===min);});
  fp().learn.skipped=Math.max(0,(fp().learn.skipped||1)-1);
  save();rerender();
  undoable(t('unskipped').replace('{m}',min)
-   .replace('{c}',catName(f.type)),snap);}
+   .replace('{c}',catName(f.type)),snap,function(){
+   fp().vetoes.push({type:f.type,min:min,planKey:planKey()});
+   fp().learn.skipped=(fp().learn.skipped||0)+1;});}
 /* ---------- board gestures: tap edit, long-press menu, drag pin,
    minute scroll. Distance distinguishes, never a time race. ---------- */
 var press=null;
@@ -10117,10 +10229,12 @@ function finishDrag(e,p){
        {label:t('cascadeYes'),fn:function(){fp().cascadeDefault='yes';save();doCascade();}},
        {label:t('cascadeNo'),fn:function(){fp().cascadeDefault='no';save();}},
        {label:t('undo'),fn:function(){
-         AppState.state.fuelingPlans=JSON.parse(snap);save();rerender();}}],8000);}
+         AppState.state.fuelingPlans=JSON.parse(snap);
+         heal({});save();rerender();}}],8000);}
  else undoable(t('pinned').replace('{m}',target),snap);}
 function deleteEntry(min,idx,fate){
- var pl=plans(),f=(pl[min]||[])[idx];if(!f||f.executed)return;
+ var pl=plans(),f=(pl[min]||[])[idx];
+ if(!f||(f.executed&&inRun()))return;
  var later=entries().filter(function(e){return e.min>min
    &&e.f.owner==='system'&&!e.f.executed&&!e.f.skipped;});
  if(f.owner==='anchor'&&later.length&&!fate){
@@ -10133,7 +10247,7 @@ function deleteEntry(min,idx,fate){
          fn:function(){deleteEntry(min,idx,'all');}}]});
    return;}
  var snap=snapshotPlans();
- if(f.owner==='system')fp().vetoes.push({type:f.type,min:min});
+ if(f.owner==='system')fp().vetoes.push({type:f.type,min:min,planKey:planKey()});
  pl[min].splice(idx,1);if(!pl[min].length)delete pl[min];
  if(fate==='all')CATS.forEach(function(c){removeSystem(c,min+1);});
  save();rerender();undoable(t('deleted'),snap);}
@@ -10179,7 +10293,18 @@ function guardDials(){
 /* ---------- wrap app methods ---------- */
 function wrap(){
  var app=window.App;if(!app||app._v20)return;app._v20=true;app._v23=true;
+ planOwner=AppState.state.activeP;lastStatus=status();
+ heal({adopt:true,notify:true});
  buildSettings();bindBoard();decorate();markSkipped();updateCarry();guardDials();
+ setInterval(watchState,700);
+ var origEnd=app.endWorkout.bind(app);
+ app.endWorkout=function(){var r=origEnd();
+   /* executed archived into history fuelLog by origEnd; now clear both
+      plan stores + session and flush immediately (no debounce window) */
+   AppState.state.fuelingPlans={};fp().plans={};fp().sessionId=null;
+   planOwner=AppState.state.activeP;lastStatus=status();hideToast();
+   try{app.flushProfileData();}catch(e){}
+   rerender();return r;};
  /* modal scroll reset for every modal */
  var origOpen=app.openModal.bind(app);
  app.openModal=function(id){var r=origOpen(id);
@@ -10211,7 +10336,9 @@ function wrap(){
  var origSwitch=app.switchRunner&&app.switchRunner.bind(app);
  if(origSwitch)app.switchRunner=function(name){
    syncStore();var r=origSwitch(name);
+   planOwner=name;
    var f=fp();AppState.state.fuelingPlans=f.plans?JSON.parse(JSON.stringify(f.plans)):{};
+   heal({notify:true});lastStatus=status();
    refreshSettings();rerender();return r;};
  /* commit fueling */
  var origCommit=app._commitFuelingPlan.bind(app);
@@ -10223,6 +10350,9 @@ function wrap(){
    var scheduled=app.pendingFuelPrompt;
    var pend=pendingAdd;pendingAdd=null;
    var snapBefore=snapshotPlans();
+   if(preRun()&&(scheduled||st.executeNow)){ /* run already ended */
+     app.pendingFuelPrompt=null;app.closeModal('fuelingModal');
+     heal({notify:true});rerender();return;}
    if(edit){ /* replace in place; prototype commit would execute it */
      var ef0=(plans()[edit.min]||[])[edit.idx];
      if(ef0&&st.product){var vol0=150;
@@ -10232,6 +10362,7 @@ function wrap(){
        ef0.val2=Math.round(vol0*(st.mult==null?1:st.mult));
        ef0.vesselId=st.vesselId;ef0.mult=st.mult;
        ef0.owner=ef0.owner==='anchor'?'anchor':'manual';delete ef0.ghost;
+       if(preRun())stripFlags(ef0);
        fp().presets[cat]={brand:st.brand,product:st.product,
          vesselId:st.vesselId,mult:st.mult,mixed:isMixed({product:st.product})};}
      app.closeModal('fuelingModal');
@@ -10241,13 +10372,13 @@ function wrap(){
    if(st.product){fp().presets[cat]={brand:st.brand,product:st.product,
      vesselId:st.vesselId,mult:st.mult,mixed:isMixed({product:st.product})};}
    if(scheduled){
-     scheduled.owner='executed';
+     stamp(scheduled);
      var dueMin=st.targetMin,nowMin=Math.floor(AppState.state.accumMs/60000);
      if(nowMin>dueMin+5)shiftFuture(cat,nowMin-dueMin);
      save();rerender();return;}
    if(st.executeNow){
      var added=entries().filter(function(e){return e.f.type===cat&&e.f.executed;}).pop();
-     if(added)added.f.owner='executed';
+     if(added)stamp(added.f);
      var next=entries().filter(function(e){return e.f.type===cat&&e.f.owner==='system'&&e.min>st.targetMin;})[0];
      if(next)toast(t('overlap'),[{label:t('removeNear'),fn:function(){
        deleteEntry(next.min,next.idx);}},
@@ -10274,7 +10405,8 @@ function wrap(){
  var origCancel=app._cancelFuelPromptAndContinue&&app._cancelFuelPromptAndContinue.bind(app);
  if(origCancel)app._cancelFuelPromptAndContinue=function(){
    var item=app.pendingFuelPrompt;
-   if(item){item.skipped=true;fp().learn.skipped=(fp().learn.skipped||0)+1;}
+   if(item&&inRun()){item.skipped=true;stamp(item);
+     fp().learn.skipped=(fp().learn.skipped||0)+1;}
    origCancel();save();rerender();};
  var origPresent=app._presentNextFuelPrompt&&app._presentNextFuelPrompt.bind(app);
  if(origPresent)app._presentNextFuelPrompt=function(){
@@ -10293,7 +10425,8 @@ function wrap(){
      var removed=0,pl=plans();
      Object.keys(pl).forEach(function(m){if(+m>=T){
        var before=pl[m].length;
-       pl[m]=pl[m].filter(function(f){return f.owner!=='system'||f.executed;});
+       pl[m]=pl[m].filter(function(f){return f.owner!=='system'
+         ||(f.executed&&inRun());});
        removed+=before-pl[m].length;if(!pl[m].length)delete pl[m];}});
      if(removed)toast(t('removedBeyond').replace('{n}',removed),null,4000);
      if(extended&&AppState.state.runStatus!=='STOPPED'){
@@ -10315,7 +10448,8 @@ function wrap(){
    var missed=entries().filter(function(e){return !e.f.executed&&!e.f.promptHandled&&e.min<nowMin;});
    if(missed.length)setTimeout(function(){
      toast(t('missed').replace('{n}',missed.length),null,7000);
-     missed.slice(1).forEach(function(e){e.f.promptHandled=true;e.f.skipped=true;});
+     missed.slice(1).forEach(function(e){e.f.promptHandled=true;
+       e.f.skipped=true;stamp(e.f);});
      save();},600);
    return r;};
  var origSummary=app.showSummaryModal&&app.showSummaryModal.bind(app);
@@ -10360,7 +10494,8 @@ function injectSummary(before,ms){
 var bootTries=0,bootPoll=setInterval(function(){
  if(window.App&&typeof AppState!=='undefined'){clearInterval(bootPoll);try{wrap();}catch(e){console.error('v23 wrap',e);}}
  else if(++bootTries>60)clearInterval(bootPoll);},250);
-window.__RUNPRO_V20__={VERSION:'23.0',schedule:schedule,computeFill:computeFill,
+window.__RUNPRO_V20__={VERSION:'24.0',schedule:schedule,computeFill:computeFill,
+ heal:heal,resetEntry:resetEntry,watchState:watchState,inRun:inRun,preRun:preRun,
  fp:fp,entries:entries,autoSchedule:autoSchedule,clearSystem:clearSystem,
  rescheduleCat:rescheduleCat,openProduct:openProduct,setOn:setOn,
  deleteEntry:deleteEntry,minuteBurn:minuteBurn,STR:STR,updateCarry:updateCarry,
@@ -10370,6 +10505,7 @@ window.__RUNPRO_V20__={VERSION:'23.0',schedule:schedule,computeFill:computeFill,
  isMixed:isMixed};
 window.__RUNPRO_V22__=window.__RUNPRO_V20__;
 window.__RUNPRO_V23__=window.__RUNPRO_V20__;
+window.__RUNPRO_V24__=window.__RUNPRO_V20__;
 })();
 
 </script>
@@ -10469,7 +10605,7 @@ function showInterruption(gapMs){
       var missed=V.entries().filter(function(e){return !e.f.executed&&!e.f.promptHandled&&e.min<nowMin;});
       if(missed.length)setTimeout(function(){
         notify('錯過 '+missed.length+' 筆補給，現在補 1 筆即可','Missed '+missed.length+' fueling item(s); take 1 now');
-        missed.slice(1).forEach(function(e){e.f.promptHandled=true;e.f.skipped=true;});
+        missed.slice(1).forEach(function(e){e.f.promptHandled=true;e.f.skipped=true;try{e.f.sessionId=AppState.state.profiles[AppState.state.activeP].fuelPlan.sessionId||null;}catch(_){}});
       },600);}catch(e){}
   }
   async function choose(kind){
