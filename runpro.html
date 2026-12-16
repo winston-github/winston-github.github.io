@@ -3061,24 +3061,30 @@ class VoiceEngine {
         return lang === 'zh' ? `${incPart}，${spdPart}` : `${incPart}. ${spdPart}`;
     }
     speakText(txt, pri, langCode, cb = null) {
-        if (!this.synth || AppState.state.runStatus === 'STOPPED' || this.muted || AppState.state.isTimeWarping) { if(cb) cb(); return; }
-        if (AppState.state.runStatus === 'PAUSED' && pri !== 3) { if(cb) cb(); return; }
-        let p = AppState.state.profiles[AppState.state.activeP]; if(!p || p.voiceOn === false || (AppState.state.minimalVoice && pri > 2)) { if(cb) cb(); return; }
-        if (document.visibilityState === 'hidden') { if (pri <= 2) NotificationManager.show(txt, pri === 1); if(cb) cb(); return; }
+        /* v33: encouragement (evaluateAndSpeak) is its own channel, separate
+           from the v29 90s suggestion throttle. Deterministic queue: it may
+           wait behind current speech, one pending at a time. */
+        let channel = (pri === 3 && this._v33Encourage) ? 'encourage' : null;
+        if (!this.synth || AppState.state.runStatus === 'STOPPED' || this.muted || AppState.state.isTimeWarping) { if(cb) cb(); return false; }
+        if (AppState.state.runStatus === 'PAUSED' && pri !== 3) { if(cb) cb(); return false; }
+        let p = AppState.state.profiles[AppState.state.activeP]; if(!p || p.voiceOn === false || (AppState.state.minimalVoice && pri > 2)) { if(cb) cb(); return false; }
+        if (document.visibilityState === 'hidden') { if (pri <= 2) NotificationManager.show(txt, pri === 1); if(cb) cb(); return false; }
 
         if (pri === 1) { this.synth.cancel(); this.q = []; clearTimeout(this.wd); this.state = 'IDLE'; this.releaseDuck(); }
-        else if (pri === 2) { if (this.q.length > 0 && this.q[0].pri === 3) { this.synth.cancel(); this.q = []; clearTimeout(this.wd); this.state = 'IDLE'; this.releaseDuck(); } }
-        else if (pri === 3) { if (this.q.some(x => x.pri === 3) || this.state === 'SPEAKING') { if(cb) cb(); return; } }
+        else if (pri === 2) { if (this.q.length > 0 && this.q[0].pri === 3 && this.q[0].channel !== 'encourage') { this.synth.cancel(); this.q = []; clearTimeout(this.wd); this.state = 'IDLE'; this.releaseDuck(); } }
+        else if (pri === 3 && channel === 'encourage') { if (this.q.some(x => x.channel === 'encourage') || Date.now() - (this._v33LastEncourageQueuedAt || 0) < 20000) { if(cb) cb(); return false; } this._v33LastEncourageQueuedAt = Date.now(); }
+        else if (pri === 3) { if (this.q.some(x => x.pri === 3) || this.state === 'SPEAKING') { if(cb) cb(); return false; } }
 
         let chunks = txt.match(/[^,。！？.!?]+[,。！？.!?]*/g) || [txt]; let idBase = Date.now();
-        chunks.forEach((c, idx) => { if(c.trim()) this.q.push({ txt: c.trim(), pri, lang: langCode, ts: idBase, cb: (idx === chunks.length - 1) ? cb : null }); });
+        chunks.forEach((c, idx) => { if(c.trim()) this.q.push({ txt: c.trim(), pri, lang: langCode, ts: idBase, channel, cb: (idx === chunks.length - 1) ? cb : null }); });
         this.q.sort((a,b) => a.pri - b.pri);
         if (this.state === 'IDLE') this._process();
+        return true;
     }
     _process() {
         if (this.state !== 'IDLE' || this.q.length === 0 || AppState.state.isTimeWarping) return;
         let job = this.q.shift();
-        if (Date.now() - job.ts > 15000 && job.pri > 1) { if(job.cb) job.cb(); this._process(); return; }
+        if (Date.now() - job.ts > (job.channel === 'encourage' ? 25000 : 15000) && job.pri > 1) { if(job.cb) job.cb(); this._process(); return; } /* v33 encourage expiry 25s */
         this.state = 'SPEAKING'; this.duckLock = true; try { window.RunProMusic?.setDuck(true); } catch(e) {} /* v29: music yields, beat does not */
 
         try {
@@ -3098,6 +3104,10 @@ class VoiceEngine {
         if (data.hr > p.mHR - 5) { this.speakText(Utils.PRNG.get(curLang, 'warn_hr', VoiceDB[curLang].warn_hr), 1, ttsLang); return; }
         if (data.lac > maxLac - 2.0) { this.speakText(Utils.PRNG.get(curLang, 'warn_lac', VoiceDB[curLang].warn_lac), 1, ttsLang); return; }
         let rand = Math.random(); let arr = []; let key = '';
+        /* v33: old cadence is a 30s attempt with 65% speak; guarantee the
+           per-minute encouragement old users expect by forcing a speak when
+           the last one is >=55s old (category proportions preserved). */
+        if (rand >= 0.65 && Date.now() - (this._v33LastEncourageAt || 0) >= 55000) rand = (rand - 0.65) / 0.35 * 0.65;
         if (rand < 0.20) {
             if (data.phase === 'warmup' || data.phase === 'cooldown' || data.hr < p.rHR + (p.mHR-p.rHR)*0.6) { arr = VoiceDB[curLang].val_low; key='val_low'; }
             else if (data.hr < p.rHR + (p.mHR-p.rHR)*0.85) { arr = VoiceDB[curLang].val_mid; key='val_mid'; } else { arr = VoiceDB[curLang].val_high; key='val_high'; }
@@ -3112,7 +3122,11 @@ class VoiceEngine {
             if (data.hr > p.rHR + (p.mHR-p.rHR)*0.85) { arr = VoiceDB[curLang].psy_over; key = 'psy_over'; } else if (data.phase === 'sprint' || (data.phase === 'steep' && data.inc >= 4.0)) { arr = VoiceDB[curLang].psy_micro; key = 'psy_micro'; }
             else { arr = VoiceDB[curLang].psy_focus; key = 'psy_focus'; }
         }
-        if (arr && arr.length > 0) this.speakText(Utils.PRNG.get(curLang, key, arr), 3, ttsLang);
+        if (arr && arr.length > 0) {
+            this._v33Encourage = true;
+            try { if (this.speakText(Utils.PRNG.get(curLang, key, arr), 3, ttsLang)) this._v33LastEncourageAt = Date.now(); }
+            finally { this._v33Encourage = false; }
+        }
     }
     clear() { this.q = []; if (this.synth) this.synth.cancel(); clearTimeout(this.wd); this.state = 'IDLE'; this.releaseDuck(); }
 }
@@ -10877,7 +10891,7 @@ function setBpmPhaseContinuous(bpm){
  var now=performance.now(),phase=beatFloatAt(now);
  var big=Math.abs(bpm-grid.bpm)>12;
  grid.anchorBeat=phase;grid.anchorPerf=now;grid.bpm=bpm;A.bpm=bpm;
- if(big)cancelFutureNotes(now+140);
+ if(big||Math.abs(bpm-(setBpmPhaseContinuous._lastCancelBpm||0))>=0.25){cancelFutureNotes(now+140);setBpmPhaseContinuous._lastCancelBpm=bpm;} /* v33: 900ms lookahead nodes must not overlap the new grid (flam kills accent) */
  ev('grid.bpm','bpm='+bpm+' phase='+phase.toFixed(3));
 }
 function cancelFutureNotes(afterPerf){
@@ -10899,7 +10913,7 @@ function ctxTimeForPerf(perf){
 function scheduleBeat(idx){
  var ctx=A.ctx;if(!ctx||ctx.state!=='running')return false;
  var atPerf=beatPerf(idx),t=ctxTimeForPerf(atPerf);
- if(t<ctx.currentTime-0.6)return false; /* v32 clamp late beat instead of dropping */
+ if(t<ctx.currentTime-Math.min(0.3,beatMs()/2000))return false; /* v33: >half interval late = drop (old), slight lateness still clamped (v32) */
  var accent=isAccent(idx); /* v30 dong-dong-DA, rotates feet */
  var osc=ctx.createOscillator(),env=ctx.createGain();
  osc.connect(env);env.connect(A.duckGain);
@@ -10907,13 +10921,13 @@ function scheduleBeat(idx){
  var peak=1.0; /* v30 beat always 100%, accent is pitch */
  env.gain.setValueAtTime(0,Math.max(t,ctx.currentTime));
  env.gain.linearRampToValueAtTime(peak,Math.max(t,ctx.currentTime)+0.005);
- env.gain.exponentialRampToValueAtTime(0.001,Math.max(t,ctx.currentTime)+0.055);
- osc.start(Math.max(t,ctx.currentTime));osc.stop(Math.max(t,ctx.currentTime)+0.065);
+ env.gain.exponentialRampToValueAtTime(0.001,Math.max(t,ctx.currentTime)+0.05); /* v33 old envelope: exp decay to 0.001 at +50ms */
+ osc.start(Math.max(t,ctx.currentTime));osc.stop(Math.max(t,ctx.currentTime)+0.06); /* v33 old envelope: stop at +60ms */
  scheduledNodes.push({idx:idx,env:env,atPerf:atPerf});
  if(scheduledNodes.length>64)scheduledNodes=scheduledNodes.filter(function(n){return n.atPerf>performance.now()-500;});
  counters.beatsScheduled++;
  A.beatCount=((idx+1-accentMod)%3+3)%3;A.nextNoteTime=t;
- if(window.__runproV29BeatHook)try{window.__runproV29BeatHook({idx:idx,side:sideOf(idx),freq:osc.frequency.value,accent:accent,peak:peak,atPerf:atPerf,ctxTime:t});}catch(e){}
+ if(window.__runproV29BeatHook)try{window.__runproV29BeatHook({idx:idx,side:sideOf(idx),freq:osc.frequency.value,accent:accent,peak:peak,atPerf:atPerf,ctxTime:t,attackMs:5,decayMs:50,stopMs:60,type:osc.type}); /* v33 envelope exposed */}catch(e){}
  return true;
 }
 function schedulerTick(){
@@ -11114,6 +11128,10 @@ A.playAnchorGun=function(){counters.gunCalls++;ev('gun.suppressed','v29 no ancho
 if(typeof VoiceApp!=='undefined'&&VoiceApp){
  var origSpeak=VoiceApp.speakText.bind(VoiceApp);
  VoiceApp.speakText=function(txt,pri,langCode,cb){
+  if(pri===3&&VoiceApp._v33Encourage){ /* v33 encouragement channel: full text, no 90s gate */
+    counters.encourageSpoken=(counters.encourageSpoken||0)+1;ev('voice.encourage','');
+    return origSpeak(txt,pri,langCode,cb);
+  }
   if(pri===3){
    var now=Date.now();
    if(now-lastPri3At<PRI3_MIN_MS){counters.pri3Gated++;ev('voice.pri3_gated','dt='+(now-lastPri3At));if(cb)cb();return;}
@@ -11482,6 +11500,21 @@ setInterval(function(){try{
   var prime=function(){var pr=loop.play();if(pr&&pr.catch)pr.catch(function(){});};
   document.addEventListener('pointerdown',prime,{capture:true,passive:true});}catch(e){}}
 window.__RUNPRO_V32__={VERSION:'32.0',counters:counters,assertSession:assertS};
+})();
+</script>
+<script id="runpro-v33-old-audio">
+/* v33 restore old-user audio character: exact old beat envelope
+   (sine 500/1000/1000, peak 1.0, attack 5ms, decay 50ms, stop 60ms),
+   encouragement voice channel separate from the 90s suggestion throttle.
+   Implementation lives in the edited base/v29 layers above; this marker
+   only exposes parameters + counters for verification. */
+(function(){'use strict';if(window.__RUNPRO_V33__)return;
+window.__RUNPRO_V33__={VERSION:'33.0',
+ beat:{type:'sine',accentHz:500,dongHz:1000,peak:1.0,attackMs:5,decayMs:50,stopMs:60,accentEvery:3},
+ voice:{attemptSec:30,speakProb:0.65,guaranteeMs:55000,channel:'encourage',fullText:true,
+   suggestionGateMs:90000,queueExpiryMs:25000},
+ counters:function(){try{return window.__RUNPRO_V29__.counters;}catch(e){return {};}},
+ lastEncourageAt:function(){try{return VoiceApp._v33LastEncourageAt||0;}catch(e){return 0;}}};
 })();
 </script>
 </body>
