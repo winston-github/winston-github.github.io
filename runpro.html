@@ -3034,11 +3034,45 @@ class PhysioEngine {
 class VoiceEngine {
     constructor() {
         this.synth = window.speechSynthesis; this.q = []; this.state = 'IDLE'; this.wd = null; this.muted = false;
+        /* v34: single speech owner. _cur = speaking job, _lastCancelAt for
+           the post-cancel speak gap, return gate + catch-up silence. */
+        this._seq = 0; this._cur = null; this._lastCancelAt = 0;
+        this._v34ReturnGateUntil = 0; this._v34Catchup = false;
+        this._v34Cancels = 0; this._v34Retries = 0; this._v34LastCancelWhy = '';
         this.duckTimeout = null; this.duckLock = false;
         this.NumDictZh = ["零","一","二","三","四","五","六","七","八","九","十","十一","十二","十三","十四","十五","十六","十七","十八","十九","二十","二十一","二十二","二十三","二十四","二十五","二十六","二十七","二十八","二十九","三十"];
         this.NumDictEn = ["zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty","twenty one","twenty two","twenty three","twenty four","twenty five","twenty six","twenty seven","twenty eight","twenty nine","thirty"];
     }
-    unlock() { if(this.synth) { let u = new SpeechSynthesisUtterance(''); u.volume = 0; this.synth.speak(u); } }
+    unlock() { if(this.synth && !this.synth.speaking && !this.synth.pending) { let u = new SpeechSynthesisUtterance(''); u.volume = 0; this.synth.speak(u); } } /* v34: never queue unlock behind real speech */
+    _expectedMs(txt, lang, rate) { let cps = lang === 'zh' ? 3.6 : 13; return Math.round(String(txt).length / cps / Math.max(.5, rate || 1.08) * 1000); }
+    _cancelSynth(why) { this._lastCancelAt = Date.now(); this._v34Cancels++; this._v34LastCancelWhy = why || ''; try { if (this.synth) this.synth.cancel(); } catch(e) {} }
+    _flush(why) {
+        /* v34: the ONLY cancel path. True preemption only: warning, pause,
+           end, user voice-off, language switch, zombie flush on return.
+           Every pending callback fires exactly once (ok=false). */
+        this._cancelSynth(why); clearTimeout(this.wd);
+        let jobs = this.q; this.q = [];
+        let cur = this._cur; this._cur = null; this.state = 'IDLE';
+        if (cur && !cur.done) { cur.done = true; if (cur.cb) { try { cur.cb(false); } catch(e) {} } }
+        jobs.forEach(j => { if (!j.done) { j.done = true; if (j.cb) { try { j.cb(false); } catch(e) {} } } });
+        this.releaseDuck();
+    }
+    dropQueued() { /* v34: adjust buttons drop queued speech, never cut the speaking sentence */
+        this.q = this.q.filter(j => { let keep = j.channel === 'control'; if (!keep && j.channel === 'encourage') this._v33LastEncourageQueuedAt = 0; if (!keep && j.cb) { try { j.cb(false); } catch(e) {} } return keep; });
+    }
+    flushZombie(reason) {
+        /* v34 toggle clue: cancel() while hidden often does not flush the
+           OS queue on iOS; the zombie utterance blocks every later speak()
+           while the app believes it is IDLE. Toggling voice off in the
+           foreground flushed it. Revive does the same flush automatically.
+           Healthy speech (recent, onstart seen) is never touched. */
+        if (!this.synth) return false;
+        let zombie = (this.synth.speaking || this.synth.pending) && this.state !== 'SPEAKING';
+        let stuck = this.state === 'SPEAKING' && this._cur && (Date.now() - this._cur.startedAt > Math.max(25000, (this._cur.expectedMs || 10000) * 2.5));
+        if (zombie || stuck) { this._flush('revive-' + (reason || '')); return true; }
+        if (this.synth.paused) { try { this.synth.resume(); } catch(e) {} }
+        return false;
+    }
     releaseDuck() { if(this.duckLock) { this.duckLock = false; clearTimeout(this.duckTimeout); try { window.RunProMusic?.setDuck(false); } catch(e) {} } } /* v29: beat never ducked */
     numToSpeech(v, lang) {
         let isZh = lang === 'zh'; let valStr = Number(v).toFixed(1); let [intStr, decStr] = valStr.split('.'); let intNum = parseInt(intStr); let intText = intStr;
@@ -3061,41 +3095,120 @@ class VoiceEngine {
         return lang === 'zh' ? `${incPart}，${spdPart}` : `${incPart}. ${spdPart}`;
     }
     speakText(txt, pri, langCode, cb = null) {
-        /* v33: encouragement (evaluateAndSpeak) is its own channel, separate
-           from the v29 90s suggestion throttle. Deterministic queue: it may
-           wait behind current speech, one pending at a time. */
-        let channel = (pri === 3 && this._v33Encourage) ? 'encourage' : null;
-        if (!this.synth || AppState.state.runStatus === 'STOPPED' || this.muted || AppState.state.isTimeWarping) { if(cb) cb(); return false; }
-        if (AppState.state.runStatus === 'PAUSED' && pri !== 3) { if(cb) cb(); return false; }
-        let p = AppState.state.profiles[AppState.state.activeP]; if(!p || p.voiceOn === false || (AppState.state.minimalVoice && pri > 2)) { if(cb) cb(); return false; }
-        if (document.visibilityState === 'hidden') { if (pri <= 2) NotificationManager.show(txt, pri === 1); if(cb) cb(); return false; }
+        /* v34: encouragement keeps its own channel (v33); control = start/
+           resume messages carrying the callback that enters RUNNING.
+           Timing gates: encouragement/suggestion/transition/fuel only
+           while RUNNING; PAUSED/PRE_FLIGHT only control; catch-up replay
+           and the 8s return gate are silent. Callbacks fire exactly once. */
+        let channel = (pri === 3 && this._v33Encourage) ? 'encourage' : (cb ? 'control' : null);
+        let drop = () => { if (cb) { try { cb(false); } catch(e) {} } return false; };
+        if (!this.synth || this.muted || AppState.state.isTimeWarping) return drop();
+        if (this._v34Catchup) return drop(); /* stale simulated minutes must not speak */
+        let status = AppState.state.runStatus;
+        if (status === 'STOPPED') return drop();
+        if (status !== 'RUNNING' && channel !== 'control') return drop();
+        let p = AppState.state.profiles[AppState.state.activeP]; if (!p || p.voiceOn === false || (AppState.state.minimalVoice && pri > 2)) return drop();
+        if (document.visibilityState === 'hidden') { if (pri <= 2) NotificationManager.show(txt, pri === 1); return drop(); }
+        if (channel === 'encourage' && Date.now() < this._v34ReturnGateUntil) return drop();
 
-        if (pri === 1) { this.synth.cancel(); this.q = []; clearTimeout(this.wd); this.state = 'IDLE'; this.releaseDuck(); }
-        else if (pri === 2) { if (this.q.length > 0 && this.q[0].pri === 3 && this.q[0].channel !== 'encourage') { this.synth.cancel(); this.q = []; clearTimeout(this.wd); this.state = 'IDLE'; this.releaseDuck(); } }
-        else if (pri === 3 && channel === 'encourage') { if (this.q.some(x => x.channel === 'encourage') || Date.now() - (this._v33LastEncourageQueuedAt || 0) < 20000) { if(cb) cb(); return false; } this._v33LastEncourageQueuedAt = Date.now(); }
-        else if (pri === 3) { if (this.q.some(x => x.pri === 3) || this.state === 'SPEAKING') { if(cb) cb(); return false; } }
+        if (pri === 1) { this._flush('warning'); } /* only true preemption cancels speech */
+        else if (pri === 2) { /* transition/fuel: never cancel speaking, never split a started sentence; only drop queued generic pri3 */
+            this.q = this.q.filter(j => !(j.pri === 3 && j.channel !== 'encourage' && j.channel !== 'control' && !j.groupStarted));
+        }
+        else if (pri === 3 && channel === 'encourage') { if (this.q.some(x => x.channel === 'encourage') || Date.now() - (this._v33LastEncourageQueuedAt || 0) < 20000) return drop(); this._v33LastEncourageQueuedAt = Date.now(); }
+        else if (pri === 3 && channel !== 'control') { if (this.q.some(x => x.pri === 3 && x.channel !== 'encourage') || this.state === 'SPEAKING') return drop(); }
 
-        let chunks = txt.match(/[^,。！？.!?]+[,。！？.!?]*/g) || [txt]; let idBase = Date.now();
-        chunks.forEach((c, idx) => { if(c.trim()) this.q.push({ txt: c.trim(), pri, lang: langCode, ts: idBase, channel, cb: (idx === chunks.length - 1) ? cb : null }); });
-        this.q.sort((a,b) => a.pri - b.pri);
+        /* v34: whole sentence in ONE utterance (chunk chaining dropped
+           sentences after the first 4-8 chars on iOS). Only >160 chars
+           split at sentence boundaries, as one un-splittable group. */
+        let parts = [];
+        if (String(txt).length <= 160) parts = [String(txt)];
+        else {
+            let sents = String(txt).match(/[^。！？.!?]+[。！？.!?]*/g) || [String(txt)]; let buf = '';
+            sents.forEach(x => { if (buf && (buf + x).length > 160) { parts.push(buf); buf = x; } else buf += x; });
+            if (buf) parts.push(buf);
+        }
+        let group = ++this._seq;
+        let expiryMs = channel === 'encourage' ? 25000 : channel === 'control' ? 30000 : pri === 1 ? 20000 : pri === 2 ? 20000 : 15000;
+        parts.forEach((c, idx) => { if (c.trim()) this.q.push({ txt: c.trim(), pri, lang: langCode, ts: Date.now(), channel, cb: (idx === parts.length - 1) ? cb : null, seq: ++this._seq, group, groupStarted: false, expiryMs, done: false }); });
+        this._sortQ();
         if (this.state === 'IDLE') this._process();
         return true;
     }
+    _sortQ() { this.q.sort((a, b) => ((a.groupStarted ? 0 : a.pri) - (b.groupStarted ? 0 : b.pri)) || (a.seq - b.seq)); }
     _process() {
         if (this.state !== 'IDLE' || this.q.length === 0 || AppState.state.isTimeWarping) return;
+        /* v34: re-check timing at the moment of speaking: stale queued
+           speech must not speak after pause/end/return. */
+        while (this.q.length) {
+            let j = this.q[0];
+            if (Date.now() - j.ts > (j.expiryMs || 15000)) { this.q.shift(); j.done = true; if (j.cb) { try { j.cb(false); } catch(e) {} } continue; }
+            if (AppState.state.runStatus !== 'RUNNING' && j.channel !== 'control') { this.q.shift(); j.done = true; if (j.cb) { try { j.cb(false); } catch(e) {} } continue; }
+            if (document.visibilityState === 'hidden') { this.q.shift(); j.done = true; if (j.cb) { try { j.cb(false); } catch(e) {} } continue; }
+            break;
+        }
+        if (!this.q.length) return;
         let job = this.q.shift();
-        if (Date.now() - job.ts > (job.channel === 'encourage' ? 25000 : 15000) && job.pri > 1) { if(job.cb) job.cb(); this._process(); return; } /* v33 encourage expiry 25s */
-        this.state = 'SPEAKING'; this.duckLock = true; try { window.RunProMusic?.setDuck(true); } catch(e) {} /* v29: music yields, beat does not */
-
+        this.state = 'SPEAKING'; this._cur = job; job.startedAt = Date.now(); job.onstart = false; job.retried = false;
+        this.q.forEach(j => { if (j.group === job.group) j.groupStarted = true; }); this._sortQ();
+        this.duckLock = true; try { window.RunProMusic?.setDuck(true); } catch(e) {} /* music yields, beat does not */
         try {
-            let msg=new SpeechSynthesisUtterance(job.txt);let activeLang=String(job.lang||'').toLowerCase().startsWith('zh')?'zh':'en';msg.lang=activeLang==='zh'?'zh-TW':'en-US';
-            let profile=AppState.state.profiles[AppState.state.activeP]||{},remembered=activeLang==='zh'?profile.voiceZh:profile.voiceEn,selected=TTSVoiceUtil.find(remembered,activeLang);
-            if(selected)msg.voice=selected;else{let voices=this.synth.getVoices();let v=voices.find(x=>(activeLang==='zh'?TTSVoiceUtil.isZh(x):TTSVoiceUtil.isEn(x))&&(x.name.includes('Siri')||x.name.includes('Google')));if(v)msg.voice=v;}
-            let style=TTS_STYLES[profile.ttsStyle||'default']||TTS_STYLES.default,customRate=Number(profile.ttsRate);msg.rate=Number.isFinite(customRate)?Utils.clamp(customRate,.5,2):(style.rate==null?1.08:style.rate);if(style.rate!=null){msg.pitch=style.pitch;msg.volume=style.volume;}
-            const finish = () => { clearTimeout(this.wd); this.state = 'IDLE'; clearTimeout(this.duckTimeout); this.duckTimeout = setTimeout(() => { if(this.state === 'IDLE') this.releaseDuck(); }, 250); if(job.cb) job.cb(); setTimeout(() => this._process(), 100); };
-            this.wd = setTimeout(() => { this.synth.cancel(); finish(); }, Math.max(6000, Math.min(20000, job.txt.length*450))); /* v32 length-based watchdog */
-            msg.onend = finish; msg.onerror = finish; this._lastUtterance = msg; try{window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); if(this.synth.paused)this.synth.resume();}catch(e){} this.synth.speak(msg); setTimeout(()=>{try{if(this.state==='SPEAKING'&&this._lastUtterance===msg&&!this.synth.speaking&&!this.synth.pending){window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); this.synth.resume&&this.synth.resume(); this.synth.speak(msg);}}catch(e){}},400); /* v32 verify voice actually started, retry once */
-        } catch(e) { clearTimeout(this.wd); this.state = 'IDLE'; this.releaseDuck(); if(job.cb) job.cb(); this._process(); }
+            let activeLang = String(job.lang || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+            let profile = AppState.state.profiles[AppState.state.activeP] || {};
+            let style = TTS_STYLES[profile.ttsStyle || 'default'] || TTS_STYLES.default, customRate = Number(profile.ttsRate);
+            let rate = Number.isFinite(customRate) ? Utils.clamp(customRate, .5, 2) : (style.rate == null ? 1.08 : style.rate);
+            job.expectedMs = this._expectedMs(job.txt, activeLang, rate);
+            let verifyT = null;
+            const finish = (ok) => {
+                if (job.done) return; job.done = true;
+                clearTimeout(this.wd); clearTimeout(verifyT);
+                if (this._cur === job) this._cur = null;
+                this.state = 'IDLE';
+                clearTimeout(this.duckTimeout); this.duckTimeout = setTimeout(() => { if (this.state === 'IDLE') this.releaseDuck(); }, 250);
+                if (job.cb) { try { job.cb(ok); } catch(e) {} }
+                setTimeout(() => this._process(), 60);
+            };
+            job.finish = finish;
+            /* v34 watchdog by expected duration: only a truly stuck synth
+               (onstart seen, still speaking past 2.2x expected + 4s) is
+               cancelled; a healthy utterance is never watchdog-cancelled. */
+            this.wd = setTimeout(() => {
+                if (job.done) return;
+                if (this.synth && (this.synth.speaking || this.synth.pending) && job.onstart) this._cancelSynth('watchdog-stuck');
+                finish(false);
+            }, Math.max(8000, Math.min(45000, job.expectedMs * 2.2 + 4000)));
+            const attemptSpeak = () => {
+                if (job.done || this._cur !== job) return;
+                let msg = new SpeechSynthesisUtterance(job.txt);
+                msg.lang = activeLang === 'zh' ? 'zh-TW' : 'en-US';
+                let remembered = activeLang === 'zh' ? profile.voiceZh : profile.voiceEn, selected = TTSVoiceUtil.find(remembered, activeLang);
+                if (selected) msg.voice = selected;
+                else { let voices = this.synth.getVoices(); let v = voices.find(x => (activeLang === 'zh' ? TTSVoiceUtil.isZh(x) : TTSVoiceUtil.isEn(x)) && (x.name.includes('Siri') || x.name.includes('Google'))); if (v) msg.voice = v; }
+                msg.rate = rate; if (style.rate != null) { msg.pitch = style.pitch; msg.volume = style.volume; }
+                msg.onstart = () => { job.onstart = true; };
+                msg.onboundary = () => { job.onstart = true; };
+                msg.onend = () => finish(true);
+                msg.onerror = () => finish(false);
+                this._lastUtterance = msg;
+                try { window.__runproAssertPlaybackSession && window.__runproAssertPlaybackSession(); if (this.synth.paused) this.synth.resume(); } catch(e) {}
+                /* v34: speak() in the same tick as cancel() is dropped on
+                   iOS; keep a 70ms gap after any cancel. */
+                let gap = 70 - (Date.now() - this._lastCancelAt);
+                if (gap > 0) setTimeout(() => { if (!job.done && this._cur === job) this.synth.speak(msg); }, gap);
+                else this.synth.speak(msg);
+            };
+            attemptSpeak();
+            /* v34 verify: onstart is authoritative. iOS speaking/pending
+               flags lie (false while speaking); the v33 400ms re-speak of
+               the SAME utterance restarted/truncated healthy speech after
+               ~4 chars. Retry once, fresh utterance, only if nothing
+               started at all by 900ms. */
+            verifyT = setTimeout(() => {
+                if (job.done || job.onstart || job.retried) return;
+                if (this.synth && !this.synth.speaking && !this.synth.pending) { job.retried = true; this._v34Retries++; attemptSpeak();
+                    setTimeout(() => { if (!job.done && !job.onstart && this.synth && !this.synth.speaking && !this.synth.pending) finish(false); }, 1200); }
+            }, 900);
+        } catch(e) { this.state = 'IDLE'; this._cur = null; this.releaseDuck(); if (job.cb && !job.done) { job.done = true; try { job.cb(false); } catch(_) {} } this._process(); }
     }
     evaluateAndSpeak(data, age, maxLac) {
         if (AppState.state.isTimeWarping || AppState.state.runStatus !== 'RUNNING') return;
@@ -3103,6 +3216,7 @@ class VoiceEngine {
         let curLang = AppState.state.tempVoiceLang || p.lang; let ttsLang = curLang === 'zh' ? 'zh-TW' : 'en-US';
         if (data.hr > p.mHR - 5) { this.speakText(Utils.PRNG.get(curLang, 'warn_hr', VoiceDB[curLang].warn_hr), 1, ttsLang); return; }
         if (data.lac > maxLac - 2.0) { this.speakText(Utils.PRNG.get(curLang, 'warn_lac', VoiceDB[curLang].warn_lac), 1, ttsLang); return; }
+        if (this._v34Catchup || Date.now() < this._v34ReturnGateUntil) return; /* v34: no encouragement burst right after return/catch-up */
         let rand = Math.random(); let arr = []; let key = '';
         /* v33: old cadence is a 30s attempt with 65% speak; guarantee the
            per-minute encouragement old users expect by forcing a speak when
@@ -3128,7 +3242,7 @@ class VoiceEngine {
             finally { this._v33Encourage = false; }
         }
     }
-    clear() { this.q = []; if (this.synth) this.synth.cancel(); clearTimeout(this.wd); this.state = 'IDLE'; this.releaseDuck(); }
+    clear(why) { this._flush(why || 'clear'); } /* v34 single cancel path, callbacks fire once */
 }
 const VoiceApp = new VoiceEngine();
 
@@ -3506,7 +3620,7 @@ class AppController {
                 if (typeof window !== 'undefined' && window.__runproRecoveryCoordinator) window.__runproRecoveryCoordinator.request('visibilitychange-app'); else AudioApp.hardReset();
 
                 if (AppState.state.runStatus === 'RUNNING') {
-                    VoiceApp.q = []; VoiceApp.state = 'IDLE'; VoiceApp.releaseDuck();
+                    if (window.__runproV34Revive) window.__runproV34Revive('visible', false); /* v34: flush zombie queue + re-arm, same as toggle revival */
                     RunAcc.lastGaitBPM=-1;this._offlineBioReconciliation();try{let pNow=AppState.state.profiles[AppState.state.activeP],mNow=this.getCadenceModel(RunAcc.curSpd,RunAcc.curInc,pNow);this.refreshCadenceOverlay(mNow);if(this.getFabState(pNow)===4){AudioApp.updateBPM(mNow.target);}}catch(e){console.warn('Cadence resume isolated:',e);}
 
                 }
@@ -3856,7 +3970,7 @@ class AppController {
             }
             else if(a === 'pause') {
                 if(AppState.state.runStatus === 'RUNNING') {
-                    AppState.state.runStatus = 'PAUSED'; RunAcc.pauseCount++; RunAcc.lastPauseMs = Date.now();
+                    AppState.state.runStatus = 'PAUSED'; RunAcc.pauseCount++; RunAcc.lastPauseMs = Date.now(); try { window.__runproV34LastPauseAt = Date.now(); } catch(_e) {} /* v34 resume-cb guard */
                     let m = AppState.state.snapshot; let safeM = Math.min(Math.floor(AppState.state.accumMs / 60000), m.length - 1);
                     if (RunAcc.transF[safeM]) RunAcc.transF[safeM].autoPeekActive = false;
                     this.updateStatsBlock('rAct', AppState.state.accumMs, true); this.persistRun(true); this.flushProfileData(); VoiceApp.clear();
@@ -3925,7 +4039,7 @@ class AppController {
                 Numpad.open(inputEl, title, isDec);
             }
             else if(a === 'open-run-numpad' && (AppState.state.runStatus === 'RUNNING' || AppState.state.runStatus === 'PAUSED')) {
-                if(VoiceApp.state==='SPEAKING')VoiceApp.clear();
+                VoiceApp.dropQueued(); /* v34: never cut the speaking sentence */
                 let isSpd = t.dataset.target === 'spd'; let title = isSpd ? (isMet ? 'Target Speed (kph)' : 'Target Speed (mph)') : 'Target Incline (%)';
                 let hiddenInput = document.createElement('input'); hiddenInput.type = 'text'; let targetDom = document.getElementById(`runVal${isSpd ? 'Spd' : 'Inc'}`);
                 hiddenInput.value = targetDom.dataset.raw || '0.0';
@@ -3952,7 +4066,7 @@ class AppController {
             else if(a === 'offset-spd-minus' || a === 'offset-spd-plus' || a === 'offset-inc-minus' || a === 'offset-inc-plus' || a === 'btn-spd-up' || a === 'btn-spd-down' || a === 'btn-inc-up' || a === 'btn-inc-down') {
                 if (AppState.state.runStatus === 'STOPPED' && a.includes('btn-')) return;
                 let isSpd = a.includes('spd'); let isUp = a.includes('plus') || a.includes('up');
-                if(VoiceApp.state==='SPEAKING')VoiceApp.clear();
+                VoiceApp.dropQueued(); /* v34: never cut the speaking sentence */
                 let incStep = p.incStep || 0.5; let step = isSpd ? (isMet ? 0.1 : Utils.round(0.1 * 1.609344)) : incStep;
                 if(!this.tryAdjustCurve(isSpd,isUp,step)){NotificationManager.show(this.getAdjustmentBlockMessage(isSpd,isUp,dStr),true);return;}
                 if(this.lastAdjustmentFeedback)NotificationManager.show(this.lastAdjustmentFeedback,false);
@@ -3998,7 +4112,7 @@ class AppController {
                 const exec = () => {
                     if (AppState.state.isDraggingFuel || (AppState.state.runStatus === 'STOPPED' && actionName.includes('btn-'))) return;
                     let p = AppState.state.profiles[AppState.state.activeP]; let isMet = p.unit !== 'imperial'; let dStr=i18n[p.lang]||i18n.zh;
-                    if(VoiceApp.state==='SPEAKING')VoiceApp.clear();
+                    VoiceApp.dropQueued(); /* v34: never cut the speaking sentence */
                     firedByRepeat = true;
                     if(navigator.vibrate) navigator.vibrate(10);
                     let incStep = p.incStep || 0.5; let step = isSpd ? (isMet ? 0.1 : Utils.round(0.1 * 1.609344)) : incStep;
@@ -4064,7 +4178,7 @@ class AppController {
                             this.setFabState(p,nextState); this.saveData(); this.setFabMode('NORMAL'); if (nextState === 4) AudioApp.armSync('left');
                         } else {
                             let curState = this.getFabState(p);
-                            if (curState <= 2) { p.voiceOn = !p.voiceOn; this.saveData(); this.setFabMode('NORMAL'); NotificationManager.show(p.voiceOn ? dStr.opt_voice_on : dStr.opt_voice_off, false); }
+                            if (curState <= 2) { p.voiceOn = !p.voiceOn; this.saveData(); this.setFabMode('NORMAL'); if (!p.voiceOn) VoiceApp.clear('toggle-off'); else if (window.__runproV34Revive) window.__runproV34Revive('toggle-on', true); NotificationManager.show(p.voiceOn ? dStr.opt_voice_on : dStr.opt_voice_off, false); } /* v34: FAB off now clears (v33 leaked speech); on = same revive as return */
                             else { let nextState = curState === 3 ? 4 : 3; this.setFabState(p, nextState); this.saveData(); this.setFabMode('NORMAL'); if (nextState === 4) AudioApp.armSync('right'); }
                         }
                     }
@@ -4098,8 +4212,12 @@ class AppController {
 
                 this._offlineBioReconciliation();
 
-                if (pauseDuration > 60000 && curM && curM.spd > 7.0) { VoiceApp.speakText(dStr.warn_warmup, 3, AppState.state.tempVoiceLang==='zh'||p.lang==='zh'?'zh-TW':'en-US', () => { AppState.state.runStatus = 'RUNNING'; }); }
-                else { VoiceApp.speakText(dStr.msg_resume, 3, AppState.state.tempVoiceLang==='zh'||p.lang==='zh'?'zh-TW':'en-US', () => { AppState.state.runStatus = 'RUNNING'; }); }
+                /* v34: callback fires exactly once even if cancelled; a
+                   newer user pause wins over a stale resume callback. */
+                let _v34ResumeReqAt = Date.now();
+                let _v34ResumeCb = () => { if (AppState.state.runStatus === 'PAUSED' && (window.__runproV34LastPauseAt || 0) <= _v34ResumeReqAt) AppState.state.runStatus = 'RUNNING'; };
+                if (pauseDuration > 60000 && curM && curM.spd > 7.0) { VoiceApp.speakText(dStr.warn_warmup, 3, AppState.state.tempVoiceLang==='zh'||p.lang==='zh'?'zh-TW':'en-US', _v34ResumeCb); }
+                else { VoiceApp.speakText(dStr.msg_resume, 3, AppState.state.tempVoiceLang==='zh'||p.lang==='zh'?'zh-TW':'en-US', _v34ResumeCb); }
             } else {
                 this.setFabState(p,4);this.saveData();resetRunAcc();this._updateBatteryUI();this.setFabMode('NORMAL');AppState.state.runStatus='PRE_FLIGHT';queueMicrotask(()=>{try{window.RunProMusic?.enterPreflight?.()}catch(_){}});
                 this.dials.time.forceSnap(); this.dials.dist.forceSnap();
@@ -4684,7 +4802,13 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         }
 
         let remainDt = dt;
+        /* v34: catch-up replay (return/suspension) crosses many 30s/:45/
+           fuel boundaries in one frame; stale speech from simulated
+           minutes must never speak, and encouragement re-arms after. */
+        let _v34Catchup = dt > 5000;
+        if (_v34Catchup && typeof VoiceApp !== 'undefined') VoiceApp._v34Catchup = true;
         while(remainDt > 0) { let stepDt = Math.min(1000, remainDt); this._processPhysicsTick(stepDt); remainDt -= stepDt; if(AppState.state.runStatus === 'STOPPED') break; }
+        if (_v34Catchup && typeof VoiceApp !== 'undefined') { VoiceApp._v34Catchup = false; VoiceApp._v33LastEncourageAt = Date.now() - 20000; VoiceApp._v34ReturnGateUntil = Math.max(VoiceApp._v34ReturnGateUntil || 0, Date.now() + 8000); }
 
         if (!AppState.state.isTimeWarping) this._updateBatteryUI();
 
@@ -4825,7 +4949,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
             let spdChanged = Math.abs(nextM.spd - curM.spd) > 0.05; let incChanged = Math.abs(nextM.inc - curM.inc) > 0.05;
             if (spdChanged || incChanged) {
                 if (!RunAcc.transF[safeM].warned) {
-                    RunAcc.transF[safeM].warned = true; VoiceApp.clear(); let curLang = AppState.state.tempVoiceLang || p.lang; let ttsLang = curLang === 'zh' ? 'zh-TW' : 'en-US';
+                    RunAcc.transF[safeM].warned = true; let curLang /* v34: transition pri2 must not cancel encouragement (was unconditional clear at :45) */ = AppState.state.tempVoiceLang || p.lang; let ttsLang = curLang === 'zh' ? 'zh-TW' : 'en-US';
                     let transMsg = VoiceApp.buildTransMsg(dStr, curM, nextM, isMet, curLang);
                     if (transMsg) VoiceApp.speakText(transMsg, 2, ttsLang);
                 }
@@ -8350,7 +8474,7 @@ touch-action:pan-y;min-height:0}
 .est-zones span{white-space:nowrap}
 #runnerModal .modal-footer .btn-modal{flex:1 1 0!important}
 </style>
-<style id="runpro-v15-style">.massive-time-container{grid-template-areas:"left timer right" "clang cadence cvoice"!important}.cad-side{grid-area:clang;justify-self:center;align-self:center;width:46px;height:38px;border:0;border-radius:19px;background:transparent;color:#d8d8de;display:flex;align-items:center;justify-content:center;gap:1px;padding:0;touch-action:manipulation;position:relative;z-index:200;transition:opacity .45s ease}#cadVoiceBtn{grid-area:cvoice}.cad-side svg{width:21px;height:21px;flex:none}.cad-side span{font-size:.72rem;font-weight:900;line-height:1}.cad-side:active{background:#1c1c20}.cad-side.off{color:#6d6d74}#cadenceFloatStage{transition:opacity .45s ease}.cadence-wake-zone{display:block!important;left:56px!important;right:56px!important;bottom:0!important;height:38px!important;z-index:70!important}.massive-time-container.v15-hide .cad-side,.massive-time-container.v15-hide #cadenceFloatStage{opacity:0!important;pointer-events:none!important}.massive-time-container.v15-hide #cadenceFloatStage *{pointer-events:none!important}.massive-time-container.v15-hide .cadence-wake-zone{left:0!important;right:0!important}#cadMarquee{position:absolute;left:0;right:0;bottom:0;height:38px;overflow:hidden;pointer-events:none;z-index:210;opacity:0;display:flex;align-items:center;transition:opacity .25s ease .2s}#cadMarquee.show{opacity:1}#cadMarqueeTxt{display:inline-block;white-space:nowrap;padding-left:100%;font-size:.95rem;font-weight:900;color:#f2f2f7;text-shadow:0 1px 6px #000}#cadMarquee.show #cadMarqueeTxt{animation:v15Mq var(--v15mq,4.5s) linear .2s 1 both}@keyframes v15Mq{from{transform:translateX(0)}to{transform:translateX(-100%)}}@media (prefers-reduced-motion:reduce){.cad-side,#cadenceFloatStage{transition:opacity .2s ease}#cadMarquee.show #cadMarqueeTxt{animation:none;padding-left:0;width:100%;text-align:center}}</style><script id="runpro-v15-integration">(function(){'use strict';var cont=document.querySelector('.massive-time-container'),mq=document.getElementById('cadMarquee'),mqTxt=document.getElementById('cadMarqueeTxt');var gen=0,autoT=null,cleanT=null,mqT=null,lastStatus='';function P(){return AppState.state.profiles[AppState.state.activeP]||{}}function row(){return document.getElementById('cadenceChoiceRow')}function render(){var p=P(),zh=p.lang!=='en',on=p.voiceOn!==false;var t=document.getElementById('cadLangTxt');if(t)t.textContent=zh?'中':'EN';var lb=document.getElementById('cadLangBtn'),vb=document.getElementById('cadVoiceBtn');if(lb)lb.setAttribute('aria-label',zh?'語言 English':'Language 中文');if(vb){vb.classList.toggle('off',!on);vb.setAttribute('aria-pressed',String(on));vb.setAttribute('aria-label',zh?(on?'關閉語音':'開啟語音'):(on?'Voice off':'Voice on'));}var w=document.getElementById('cadVoiceWaves'),x=document.getElementById('cadVoiceSlash');if(w)w.style.display=on?'':'none';if(x)x.style.display=on?'none':'';}function down(){return window.__runproV16NeedsRestore?window.__runproV16NeedsRestore():(AppState.state.runStatus==='RUNNING'&&P().beatOn&&(!AudioApp.ctx||AudioApp.ctx.state!=='running'||!AudioApp.isPlaying))} /* v16: gait<4/mute/step-off also restore-first */function restore(){if(window.__runproV6ForceRestore)window.__runproV6ForceRestore('cad-side');}function marquee(txt){if(!mq)return;clearTimeout(mqT);mqTxt.textContent=txt;mq.classList.remove('show');void mq.offsetWidth;var dur=Math.max(3.6,Math.min(5.5,2.2+txt.length*.16));mq.style.setProperty('--v15mq',dur+'s');mq.classList.add('show');var rm=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;mqT=setTimeout(function(){mq.classList.remove('show');},rm?2900:dur*1000+500);}function cleanupChoices(){var app=window.App,r=row();if(!app||!r)return;app.cadenceWakeReturnState=null;r.classList.remove('show','wake-open');r.style.display='';r.style.opacity='';r.style.visibility='';r.style.pointerEvents='';try{app.refreshCadenceOverlay();}catch(e){}}function fadeOut(msg,cleanup){gen++;var g=gen;clearTimeout(autoT);clearTimeout(cleanT);cont.classList.add('v15-hide');['cadLangBtn','cadVoiceBtn','cadenceFloatStage'].forEach(function(id){var e=document.getElementById(id);if(e){e.setAttribute('aria-hidden','true');try{e.inert=true;}catch(err){}}});if(document.activeElement&&cont.contains(document.activeElement)&&document.activeElement.blur)document.activeElement.blur();if(msg)marquee(msg);if(cleanup)cleanT=setTimeout(function(){if(g===gen)cleanupChoices();},520);}function armAuto(){clearTimeout(autoT);autoT=setTimeout(function(){fadeOut(null,true);},6000);}function ensureChoices(){var app=window.App;if(!app||AppState.state.runStatus==='STOPPED')return;var p=P(),st=app.getFabState(p),r=row();if(!r)return;clearTimeout(app.cadenceChoiceFadeTimer);app._cadenceCloseToken=null;app._cadenceClosing=false;if(st!==1)app.cadenceWakeReturnState=st;try{app.refreshCadenceOverlay();}catch(e){}r.classList.remove('wake-open');r.classList.add('show');r.style.display='grid';r.style.opacity='1';r.style.visibility='visible';r.style.pointerEvents='auto';}function wake(){gen++;clearTimeout(autoT);clearTimeout(cleanT);clearTimeout(mqT);if(mq)mq.classList.remove('show');cont.classList.remove('v15-hide');['cadLangBtn','cadVoiceBtn','cadenceFloatStage'].forEach(function(id){var e=document.getElementById(id);if(e){e.removeAttribute('aria-hidden');try{e.inert=false;}catch(err){}}});render();ensureChoices();armAuto();}function act(kind){var p=P(),app=window.App;if(!app)return;if(down()){restore();render();return;}var msg;if(kind==='lang'){p.lang=p.lang==='zh'?'en':'zh';app.saveData();VoiceApp.clear();app.updateI18n();app.setFabMode('NORMAL');msg=(i18n[p.lang]||i18n.zh).mq_lang;}else{p.voiceOn=p.voiceOn===false;app.saveData();if(!p.voiceOn)VoiceApp.clear();app.setFabMode('NORMAL');var d=i18n[p.lang]||i18n.zh;msg=p.voiceOn?d.mq_voice_on:d.mq_voice_off;}if(navigator.vibrate)navigator.vibrate(15);render();fadeOut(msg,false);}function wire(id,kind){var el=document.getElementById(id);if(!el)return;var tm=null,lp=false,rec=false,moved=false,x=0,y=0;window.addEventListener('pointerdown',function(e){if(e.target.closest&&e.target.closest('#'+id))rec=down();},{capture:true});el.addEventListener('pointerdown',function(e){x=e.clientX;y=e.clientY;lp=false;moved=false;tm=setTimeout(function(){lp=true;if(navigator.vibrate)navigator.vibrate(40);restore();if(window.__runproV16Restored)window.__runproV16Restored('cad-side',true);},500);});el.addEventListener('pointermove',function(e){if(Math.hypot(e.clientX-x,e.clientY-y)>18)moved=true;if(tm&&Math.hypot(e.clientX-x,e.clientY-y)>10){clearTimeout(tm);tm=null;}});el.addEventListener('pointerup',function(){if(tm)clearTimeout(tm);tm=null;if(!lp&&!rec&&!moved)act(kind);lp=false;rec=false;moved=false;});el.addEventListener('pointerleave',function(){moved=true;if(tm)clearTimeout(tm);tm=null;});el.addEventListener('pointercancel',function(){if(tm)clearTimeout(tm);tm=null;lp=false;rec=false;moved=false;});el.addEventListener('contextmenu',function(e){e.preventDefault();});}wire('cadLangBtn','lang');wire('cadVoiceBtn','voice');var wz=document.getElementById('cadenceWakeZone');if(wz)wz.addEventListener('click',function(){wake();});var r0=row();if(r0)r0.addEventListener('click',function(e){var btn=e.target.closest&&e.target.closest('[data-cadence-offset]');if(!btn)return;e.preventDefault();e.stopPropagation();if(cont.classList.contains('v15-hide')||AppState.state.runStatus==='STOPPED')return;var app=window.App,p=P(),off=Number(btn.dataset.cadenceOffset);var main=btn.querySelector('.cadence-main'),target=main?main.textContent:'';if(!target){try{target=String(app.getCadenceModel(RunAcc.curSpd,RunAcc.curInc,p,off).target);}catch(err){target='';}}var st=app.getFabState(p),ret=app.cadenceWakeReturnState;p.cadenceOffsetPct=off;app.saveData();if(ret!==null&&ret!==1)app.setFabState(p,ret);else if(st===1)app.setFabState(p,2);else app.setFabState(p,st);app.setFabMode('NORMAL');RunAcc.lastGaitBPM=-1;var r=row();r.classList.remove('wake-open');r.classList.add('show');r.style.display='grid';r.style.opacity='1';r.style.visibility='visible';r.style.pointerEvents='auto';var pct=Math.round(off*100),sign=(pct>0?'+':'')+pct+'%',d=i18n[p.lang]||i18n.zh;var msg=(off===0?d.mq_cad_auto:d.mq_cad_off).replace('{s}',sign).replace('{n}',target);if(navigator.vibrate)navigator.vibrate(15);render();fadeOut(msg,true);},true);cont.addEventListener('pointerdown',function(){if(!cont.classList.contains('v15-hide')&&autoT)armAuto();},true);setInterval(function(){render();var st=AppState.state.runStatus;if(st!==lastStatus){lastStatus=st;}},1000);render();window.__RUNPRO_V15__={VERSION:'15.0',render:render,act:act,wake:wake,fadeOut:fadeOut,marquee:marquee,hidden:function(){return cont.classList.contains('v15-hide');}}; /* v30: marquee shared single entry */window.__RUNPRO_V14__=window.__RUNPRO_V15__;})();</script><script id="runpro-v16-integration">
+<style id="runpro-v15-style">.massive-time-container{grid-template-areas:"left timer right" "clang cadence cvoice"!important}.cad-side{grid-area:clang;justify-self:center;align-self:center;width:46px;height:38px;border:0;border-radius:19px;background:transparent;color:#d8d8de;display:flex;align-items:center;justify-content:center;gap:1px;padding:0;touch-action:manipulation;position:relative;z-index:200;transition:opacity .45s ease}#cadVoiceBtn{grid-area:cvoice}.cad-side svg{width:21px;height:21px;flex:none}.cad-side span{font-size:.72rem;font-weight:900;line-height:1}.cad-side:active{background:#1c1c20}.cad-side.off{color:#6d6d74}#cadenceFloatStage{transition:opacity .45s ease}.cadence-wake-zone{display:block!important;left:56px!important;right:56px!important;bottom:0!important;height:38px!important;z-index:70!important}.massive-time-container.v15-hide .cad-side,.massive-time-container.v15-hide #cadenceFloatStage{opacity:0!important;pointer-events:none!important}.massive-time-container.v15-hide #cadenceFloatStage *{pointer-events:none!important}.massive-time-container.v15-hide .cadence-wake-zone{left:0!important;right:0!important}#cadMarquee{position:absolute;left:0;right:0;bottom:0;height:38px;overflow:hidden;pointer-events:none;z-index:210;opacity:0;display:flex;align-items:center;transition:opacity .25s ease .2s}#cadMarquee.show{opacity:1}#cadMarqueeTxt{display:inline-block;white-space:nowrap;padding-left:100%;font-size:.95rem;font-weight:900;color:#f2f2f7;text-shadow:0 1px 6px #000}#cadMarquee.show #cadMarqueeTxt{animation:v15Mq var(--v15mq,4.5s) linear .2s 1 both}@keyframes v15Mq{from{transform:translateX(0)}to{transform:translateX(-100%)}}@media (prefers-reduced-motion:reduce){.cad-side,#cadenceFloatStage{transition:opacity .2s ease}#cadMarquee.show #cadMarqueeTxt{animation:none;padding-left:0;width:100%;text-align:center}}</style><script id="runpro-v15-integration">(function(){'use strict';var cont=document.querySelector('.massive-time-container'),mq=document.getElementById('cadMarquee'),mqTxt=document.getElementById('cadMarqueeTxt');var gen=0,autoT=null,cleanT=null,mqT=null,lastStatus='';function P(){return AppState.state.profiles[AppState.state.activeP]||{}}function row(){return document.getElementById('cadenceChoiceRow')}function render(){var p=P(),zh=p.lang!=='en',on=p.voiceOn!==false;var t=document.getElementById('cadLangTxt');if(t)t.textContent=zh?'中':'EN';var lb=document.getElementById('cadLangBtn'),vb=document.getElementById('cadVoiceBtn');if(lb)lb.setAttribute('aria-label',zh?'語言 English':'Language 中文');if(vb){vb.classList.toggle('off',!on);vb.setAttribute('aria-pressed',String(on));vb.setAttribute('aria-label',zh?(on?'關閉語音':'開啟語音'):(on?'Voice off':'Voice on'));}var w=document.getElementById('cadVoiceWaves'),x=document.getElementById('cadVoiceSlash');if(w)w.style.display=on?'':'none';if(x)x.style.display=on?'none':'';}function down(){return window.__runproV16NeedsRestore?window.__runproV16NeedsRestore():(AppState.state.runStatus==='RUNNING'&&P().beatOn&&(!AudioApp.ctx||AudioApp.ctx.state!=='running'||!AudioApp.isPlaying))} /* v16: gait<4/mute/step-off also restore-first */function restore(){if(window.__runproV6ForceRestore)window.__runproV6ForceRestore('cad-side');}function marquee(txt){if(!mq)return;clearTimeout(mqT);mqTxt.textContent=txt;mq.classList.remove('show');void mq.offsetWidth;var dur=Math.max(3.6,Math.min(5.5,2.2+txt.length*.16));mq.style.setProperty('--v15mq',dur+'s');mq.classList.add('show');var rm=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;mqT=setTimeout(function(){mq.classList.remove('show');},rm?2900:dur*1000+500);}function cleanupChoices(){var app=window.App,r=row();if(!app||!r)return;app.cadenceWakeReturnState=null;r.classList.remove('show','wake-open');r.style.display='';r.style.opacity='';r.style.visibility='';r.style.pointerEvents='';try{app.refreshCadenceOverlay();}catch(e){}}function fadeOut(msg,cleanup){gen++;var g=gen;clearTimeout(autoT);clearTimeout(cleanT);cont.classList.add('v15-hide');['cadLangBtn','cadVoiceBtn','cadenceFloatStage'].forEach(function(id){var e=document.getElementById(id);if(e){e.setAttribute('aria-hidden','true');try{e.inert=true;}catch(err){}}});if(document.activeElement&&cont.contains(document.activeElement)&&document.activeElement.blur)document.activeElement.blur();if(msg)marquee(msg);if(cleanup)cleanT=setTimeout(function(){if(g===gen)cleanupChoices();},520);}function armAuto(){clearTimeout(autoT);autoT=setTimeout(function(){fadeOut(null,true);},6000);}function ensureChoices(){var app=window.App;if(!app||AppState.state.runStatus==='STOPPED')return;var p=P(),st=app.getFabState(p),r=row();if(!r)return;clearTimeout(app.cadenceChoiceFadeTimer);app._cadenceCloseToken=null;app._cadenceClosing=false;if(st!==1)app.cadenceWakeReturnState=st;try{app.refreshCadenceOverlay();}catch(e){}r.classList.remove('wake-open');r.classList.add('show');r.style.display='grid';r.style.opacity='1';r.style.visibility='visible';r.style.pointerEvents='auto';}function wake(){gen++;clearTimeout(autoT);clearTimeout(cleanT);clearTimeout(mqT);if(mq)mq.classList.remove('show');cont.classList.remove('v15-hide');['cadLangBtn','cadVoiceBtn','cadenceFloatStage'].forEach(function(id){var e=document.getElementById(id);if(e){e.removeAttribute('aria-hidden');try{e.inert=false;}catch(err){}}});render();ensureChoices();armAuto();}function act(kind){var p=P(),app=window.App;if(!app)return;if(down()){restore();render();return;}var msg;if(kind==='lang'){p.lang=p.lang==='zh'?'en':'zh';app.saveData();VoiceApp.clear();app.updateI18n();app.setFabMode('NORMAL');msg=(i18n[p.lang]||i18n.zh).mq_lang;}else{p.voiceOn=p.voiceOn===false;app.saveData();if(!p.voiceOn)VoiceApp.clear('toggle-off');else if(window.__runproV34Revive)window.__runproV34Revive('toggle-on',true);app.setFabMode('NORMAL');var d=i18n[p.lang]||i18n.zh;msg=p.voiceOn?d.mq_voice_on:d.mq_voice_off;}if(navigator.vibrate)navigator.vibrate(15);render();fadeOut(msg,false);}function wire(id,kind){var el=document.getElementById(id);if(!el)return;var tm=null,lp=false,rec=false,moved=false,x=0,y=0;window.addEventListener('pointerdown',function(e){if(e.target.closest&&e.target.closest('#'+id))rec=down();},{capture:true});el.addEventListener('pointerdown',function(e){x=e.clientX;y=e.clientY;lp=false;moved=false;tm=setTimeout(function(){lp=true;if(navigator.vibrate)navigator.vibrate(40);restore();if(window.__runproV16Restored)window.__runproV16Restored('cad-side',true);},500);});el.addEventListener('pointermove',function(e){if(Math.hypot(e.clientX-x,e.clientY-y)>18)moved=true;if(tm&&Math.hypot(e.clientX-x,e.clientY-y)>10){clearTimeout(tm);tm=null;}});el.addEventListener('pointerup',function(){if(tm)clearTimeout(tm);tm=null;if(!lp&&!rec&&!moved)act(kind);lp=false;rec=false;moved=false;});el.addEventListener('pointerleave',function(){moved=true;if(tm)clearTimeout(tm);tm=null;});el.addEventListener('pointercancel',function(){if(tm)clearTimeout(tm);tm=null;lp=false;rec=false;moved=false;});el.addEventListener('contextmenu',function(e){e.preventDefault();});}wire('cadLangBtn','lang');wire('cadVoiceBtn','voice');var wz=document.getElementById('cadenceWakeZone');if(wz)wz.addEventListener('click',function(){wake();});var r0=row();if(r0)r0.addEventListener('click',function(e){var btn=e.target.closest&&e.target.closest('[data-cadence-offset]');if(!btn)return;e.preventDefault();e.stopPropagation();if(cont.classList.contains('v15-hide')||AppState.state.runStatus==='STOPPED')return;var app=window.App,p=P(),off=Number(btn.dataset.cadenceOffset);var main=btn.querySelector('.cadence-main'),target=main?main.textContent:'';if(!target){try{target=String(app.getCadenceModel(RunAcc.curSpd,RunAcc.curInc,p,off).target);}catch(err){target='';}}var st=app.getFabState(p),ret=app.cadenceWakeReturnState;p.cadenceOffsetPct=off;app.saveData();if(ret!==null&&ret!==1)app.setFabState(p,ret);else if(st===1)app.setFabState(p,2);else app.setFabState(p,st);app.setFabMode('NORMAL');RunAcc.lastGaitBPM=-1;var r=row();r.classList.remove('wake-open');r.classList.add('show');r.style.display='grid';r.style.opacity='1';r.style.visibility='visible';r.style.pointerEvents='auto';var pct=Math.round(off*100),sign=(pct>0?'+':'')+pct+'%',d=i18n[p.lang]||i18n.zh;var msg=(off===0?d.mq_cad_auto:d.mq_cad_off).replace('{s}',sign).replace('{n}',target);if(navigator.vibrate)navigator.vibrate(15);render();fadeOut(msg,true);},true);cont.addEventListener('pointerdown',function(){if(!cont.classList.contains('v15-hide')&&autoT)armAuto();},true);setInterval(function(){render();var st=AppState.state.runStatus;if(st!==lastStatus){lastStatus=st;}},1000);render();window.__RUNPRO_V15__={VERSION:'15.0',render:render,act:act,wake:wake,fadeOut:fadeOut,marquee:marquee,hidden:function(){return cont.classList.contains('v15-hide');}}; /* v30: marquee shared single entry */window.__RUNPRO_V14__=window.__RUNPRO_V15__;})();</script><script id="runpro-v16-integration">
 (function(){'use strict';
 /* v16 tap-restore priority. Window-capture pointerdown snapshots
    needsRestore BEFORE v6 forceRestore mutates gait to 4, so the
@@ -10935,6 +11059,7 @@ function schedulerTick(){
  var st=status();
  if(grid.active&&st==='RUNNING'&&!AppState.state.isTimeWarping){
   var now=performance.now();
+  if(beatPerf(grid.lastScheduled)>now+2000)grid.lastScheduled=Math.ceil(beatFloatAt(now))-1; /* v34 clock-jump guard */
   var look=document.hidden?2000:900; /* v32 lookahead survives voice/main-thread jank */
   var nextIdx=Math.max(grid.lastScheduled+1,Math.ceil(beatFloatAt(now-Math.min(600,beatMs()*0.9)))); /* v32 never skip a beat <1 interval late */
   if(nextIdx>grid.lastScheduled+1)grid.lastScheduled=nextIdx-1; /* skipped while down/muted */
@@ -10980,6 +11105,9 @@ function needRecovery(){
  if(status()!=='RUNNING')return false;
  if(beatWanted()&&!ctxHealthy())return true;
  if(beatWanted()&&!A.isPlaying)return true;
+ /* v34: ctx running but gain left low/zero is still silence */
+ if(beatWanted()&&A.masterGain&&!A.isMuted&&A.masterGain.gain.value<0.5)return true;
+ if(beatWanted()&&A.duckGain&&A.duckGain.gain.value<0.5)return true;
  return false;
 }
 function attemptRecovery(reason,gesture){
@@ -11005,6 +11133,8 @@ function attemptRecovery(reason,gesture){
   anchorGrid(nextSide(),90,A.bpm||120);
  }
  if(beatWanted()){A.isPlaying=true;A.isArmed=true;A.gunFired=true;}
+ /* v34: a stuck non-null schedTimer must not block restart */
+ if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}
  ensureScheduler();
  var t0=A.ctx?A.ctx.currentTime:0;
  return new Promise(function(resolve){
@@ -11073,10 +11203,9 @@ function recoverMusic(reason){
 function onVoiceStart(){
  speaking=true;voiceStartedAt=Date.now();voiceAttemptDone=false;counters.voiceStarts++;
  ev('voice.start','');
- /* one chance for the beat to continue under voice if the OS allows it */
- setTimeout(function(){
-  if(speaking&&needRecovery()&&!voiceAttemptDone){voiceAttemptDone=true;attemptRecovery('voice-start',false);}
- },350);
+ /* v34: do NOT ctx.resume()/setFabState during speech (fights the iOS
+    audio session and can cut the utterance). Scheduled beat nodes keep
+    playing; if the OS kills the ctx, voice-end recovery restarts it. */
 }
 function onVoiceEnd(){
  if(!speaking)return;
@@ -11132,7 +11261,7 @@ if(typeof VoiceApp!=='undefined'&&VoiceApp){
     counters.encourageSpoken=(counters.encourageSpoken||0)+1;ev('voice.encourage','');
     return origSpeak(txt,pri,langCode,cb);
   }
-  if(pri===3){
+  if(pri===3&&!cb){ /* v34: control (cb) bypasses gate + first-sentence cut */
    var now=Date.now();
    if(now-lastPri3At<PRI3_MIN_MS){counters.pri3Gated++;ev('voice.pri3_gated','dt='+(now-lastPri3At));if(cb)cb();return;}
    /* first sentence only; VoiceDB text itself is verbatim */
@@ -11195,8 +11324,9 @@ watchTimer=setInterval(function(){
   var vs=(typeof VoiceApp!=='undefined'&&VoiceApp)?VoiceApp.state:'IDLE';
   if(vs==='SPEAKING'&&!speaking)onVoiceStart();
   if(vs!=='SPEAKING'&&speaking)onVoiceEnd();
-  if(speaking&&Date.now()-voiceStartedAt>20000){
-   ev('voice.watchdog_clear','speaking>20s');
+  var _v34Exp=(typeof VoiceApp!=='undefined'&&VoiceApp._cur&&VoiceApp._cur.expectedMs)||10000;
+  if(speaking&&Date.now()-voiceStartedAt>Math.max(30000,_v34Exp*2.5)){
+   ev('voice.watchdog_clear','speaking>expected');
    try{VoiceApp.clear();}catch(e){}onVoiceEnd();
   }
   /* conditional keep-alive: never pause(), only unstick a paused synth */
@@ -11515,6 +11645,107 @@ window.__RUNPRO_V33__={VERSION:'33.0',
    suggestionGateMs:90000,queueExpiryMs:25000},
  counters:function(){try{return window.__RUNPRO_V29__.counters;}catch(e){return {};}},
  lastEncourageAt:function(){try{return VoiceApp._v33LastEncourageAt||0;}catch(e){return 0;}}};
+})();
+</script>
+<script id="runpro-v34-voice">
+/* v34 voice truncation + return silence.
+   Toggle clue, explained: voice off->on worked because (1) off called
+   VoiceApp.clear() in the FOREGROUND, flushing the zombie OS speech
+   queue that background cancel() failed to flush, and (2) the tap was a
+   real user gesture, so ctx.resume()/audioSession re-assert succeeded
+   and pointerdown handlers force-restored the beat. The return path did
+   neither for voice. revive() below is that exact sequence, run
+   automatically on return and by both voice toggles (same function). */
+(function(){'use strict';if(window.__RUNPRO_V34__)return;
+var counters={revives:0,flushes:0,gestureRevives:0,retries:0};
+var steps=[]; /* step names per revive, for toggle-equivalence tests */
+var lastReturnAt=0,gestureRevivedFor=0;
+function status(){try{return AppState.state.runStatus;}catch(e){return 'STOPPED';}}
+function profile(){try{return AppState.state.profiles[AppState.state.activeP]||{};}catch(e){return {};}}
+function zombie(){try{return !!(window.speechSynthesis&&(speechSynthesis.speaking||speechSynthesis.pending)&&typeof VoiceApp!=='undefined'&&VoiceApp.state!=='SPEAKING');}catch(e){return false;}}
+function gainLow(){try{var A=AudioApp;return !!((A.masterGain&&!A.isMuted&&A.masterGain.gain.value<0.5)||(A.duckGain&&A.duckGain.gain.value<0.5));}catch(e){return false;}}
+function ctxDown(){try{return !(AudioApp.ctx&&AudioApp.ctx.state==='running');}catch(e){return true;}}
+function needsRevive(){return zombie()||gainLow()||(status()==='RUNNING'&&profile().beatOn!==false&&ctxDown());}
+var lastReviveAt=0,lastReviveReason='';
+function revive(reason,gesture){
+ /* coalesce the several return listeners (base + v34 + focus) */
+ var now=Date.now();
+ if(reason==='tap'&&now-lastReviveAt<500)return {flushed:false,steps:['coalesced']};
+ if(!gesture&&reason!=='toggle-on'&&now-lastReviveAt<350&&/visible|pageshow|focus/.test(reason||'')&&/visible|pageshow|focus/.test(lastReviveReason))return {flushed:false,steps:['coalesced']};
+ lastReviveAt=now;lastReviveReason=reason||'';
+ counters.revives++;if(gesture)counters.gestureRevives++;
+ var log=[reason||'revive'];
+ /* 1. audioSession playback re-assert (silent-switch best effort) */
+ try{if(window.__runproAssertPlaybackSession)window.__runproAssertPlaybackSession();}catch(e){}
+ log.push('assert-session');
+ /* 2. foreground zombie-queue flush (the toggle-off half) */
+ var flushed=false;
+ try{if(typeof VoiceApp!=='undefined'&&VoiceApp.flushZombie)flushed=VoiceApp.flushZombie(reason);}catch(e){}
+ if(flushed)counters.flushes++;
+ log.push(flushed?'flush-zombie':'flush-none');
+ /* 3. encouragement re-arm: no burst on return, cadence resumes <=35s;
+       toggle-on re-arms sooner because the user asked for voice now */
+ try{
+  if(typeof VoiceApp!=='undefined'){
+   VoiceApp._v33LastEncourageQueuedAt=0;
+   if(reason==='toggle-on'){VoiceApp._v33LastEncourageAt=Date.now()-45000;VoiceApp._v34ReturnGateUntil=0;}
+   else{VoiceApp._v33LastEncourageAt=Date.now()-20000;VoiceApp._v34ReturnGateUntil=Date.now()+8000;}
+  }
+ }catch(e){}
+ log.push('rearm-encourage');
+ /* 4. beat force-restore, same path as the toggle tap (attempt=0,
+       restore-first gait semantics, no anchor gun, no phase jump) */
+ if(status()==='RUNNING'){
+  try{if(window.__RUNPRO_V29__)window.__RUNPRO_V29__.forceRestore('v34-'+(reason||'revive'));}catch(e){}
+  log.push('force-restore-beat');
+ }
+ /* 5. gain restore + scheduler ensure */
+ try{
+  var A=AudioApp;
+  if(A.ctx&&A.duckGain){A.duckGain.gain.cancelScheduledValues(A.ctx.currentTime);A.duckGain.gain.setTargetAtTime(1.0,A.ctx.currentTime,0.03);}
+  if(A.ctx&&A.masterGain&&!A.isMuted){A.masterGain.gain.cancelScheduledValues(A.ctx.currentTime);A.masterGain.gain.setTargetAtTime(1.0,A.ctx.currentTime,0.03);}
+  if(A.scheduler)A.scheduler();
+ }catch(e){}
+ log.push('gain-scheduler');
+ /* 6. music recover (duck released by flush/finish already) */
+ setTimeout(function(){try{if(window.RunProMusic&&RunProMusic.recover)RunProMusic.recover('v34-'+(reason||'revive'));}catch(e){}},120);
+ log.push('music-recover');
+ steps.push(log);if(steps.length>50)steps.shift();
+ return {flushed:flushed,steps:log};
+}
+function onReturn(reason){
+ lastReturnAt=Date.now();
+ revive(reason,false);
+ /* retries only while something is still actually down, so a user who
+    intentionally cycles gait/voice right after return is not overridden */
+ [400,1200,3000].forEach(function(ms){setTimeout(function(){
+  if(document.hidden)return;
+  if(needsRevive()){counters.retries++;revive(reason+'-retry',false);}
+ },ms);});
+}
+document.addEventListener('visibilitychange',function(){
+ if(!document.hidden)onReturn('visible');
+});
+window.addEventListener('pageshow',function(e){if(e&&e.persisted)onReturn('pageshow');});
+window.addEventListener('focus',function(){
+ if(!document.hidden&&status()==='RUNNING'&&needsRevive())revive('focus',false);
+});
+/* first tap after return = gesture revival for voice too (toggle clue:
+   iOS resume may need the gesture; any tap now does the whole sequence) */
+document.addEventListener('pointerdown',function(){
+ if(status()!=='RUNNING')return;
+ if(gestureRevivedFor===lastReturnAt&&lastReturnAt>0&&!needsRevive())return;
+ if(needsRevive()||(lastReturnAt>0&&Date.now()-lastReturnAt<15000)){
+  gestureRevivedFor=lastReturnAt;
+  revive('tap',true);
+ }
+},{capture:true,passive:true});
+window.__runproV34Revive=revive;
+window.__RUNPRO_V34__={VERSION:'34.0',counters:counters,revive:revive,
+ needsRevive:needsRevive,steps:function(){return steps.slice();},
+ voice:{singleOwner:true,chunkMaxChars:160,verifyMs:900,postCancelGapMs:70,
+  returnGateMs:8000,encourageExpiryMs:25000,pri2ExpiryMs:20000,
+  watchdog:'expected*2.2+4s clamp 8-45s, cancel only if stuck'}};
 })();
 </script>
 </body>
