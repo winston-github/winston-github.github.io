@@ -3087,8 +3087,8 @@ class VoiceEngine {
             if(selected)msg.voice=selected;else{let voices=this.synth.getVoices();let v=voices.find(x=>(activeLang==='zh'?TTSVoiceUtil.isZh(x):TTSVoiceUtil.isEn(x))&&(x.name.includes('Siri')||x.name.includes('Google')));if(v)msg.voice=v;}
             let style=TTS_STYLES[profile.ttsStyle||'default']||TTS_STYLES.default,customRate=Number(profile.ttsRate);msg.rate=Number.isFinite(customRate)?Utils.clamp(customRate,.5,2):(style.rate==null?1.08:style.rate);if(style.rate!=null){msg.pitch=style.pitch;msg.volume=style.volume;}
             const finish = () => { clearTimeout(this.wd); this.state = 'IDLE'; clearTimeout(this.duckTimeout); this.duckTimeout = setTimeout(() => { if(this.state === 'IDLE') this.releaseDuck(); }, 250); if(job.cb) job.cb(); setTimeout(() => this._process(), 100); };
-            this.wd = setTimeout(() => { this.synth.cancel(); finish(); }, 15000);
-            msg.onend = finish; msg.onerror = finish; this._lastUtterance = msg; /* retain the utterance so it cannot be GC'd mid-speech */ this.synth.speak(msg);
+            this.wd = setTimeout(() => { this.synth.cancel(); finish(); }, Math.max(6000, Math.min(20000, job.txt.length*450))); /* v32 length-based watchdog */
+            msg.onend = finish; msg.onerror = finish; this._lastUtterance = msg; try{window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); if(this.synth.paused)this.synth.resume();}catch(e){} this.synth.speak(msg); setTimeout(()=>{try{if(this.state==='SPEAKING'&&this._lastUtterance===msg&&!this.synth.speaking&&!this.synth.pending){window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); this.synth.resume&&this.synth.resume(); this.synth.speak(msg);}}catch(e){}},400); /* v32 verify voice actually started, retry once */
         } catch(e) { clearTimeout(this.wd); this.state = 'IDLE'; this.releaseDuck(); if(job.cb) job.cb(); this._process(); }
     }
     evaluateAndSpeak(data, age, maxLac) {
@@ -5982,7 +5982,7 @@ host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;i
     /* v81: mixed-origin radio streams use native audio without crossOrigin. */
     function clampVolume(v){v=Number(v);return Number.isFinite(v)?Math.max(0,Math.min(1,v)):0}
     function effectiveVolume(){return isMusicMuted?0:clampVolume(maxMusicVolume)*clampVolume(duckFactor)}
-    function ensureMusicGraph(){if(!isIOSWebKit||audio!==gainAudio||musicGraphFailed)return false;try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return false;if(!musicCtx){window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession();musicCtx=new AC();}if(!musicSource){gainAudio.crossOrigin='anonymous';musicSource=musicCtx.createMediaElementSource(gainAudio);musicGain=musicCtx.createGain();musicSource.connect(musicGain);musicGain.connect(musicCtx.destination)}if(musicCtx.state==='suspended'||musicCtx.state==='interrupted')musicCtx.resume().catch(()=>{});return true} /* v29 interrupted too */catch(e){musicGraphFailed=true;return false}
+    function ensureMusicGraph(){if(true)return false; /* v32 native media element: gain graph CORS-taints cross-origin tracks to silence on iOS */ if(!isIOSWebKit||audio!==gainAudio||musicGraphFailed)return false;try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return false;if(!musicCtx){window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession();musicCtx=new AC();}if(!musicSource){gainAudio.crossOrigin='anonymous';musicSource=musicCtx.createMediaElementSource(gainAudio);musicGain=musicCtx.createGain();musicSource.connect(musicGain);musicGain.connect(musicCtx.destination)}if(musicCtx.state==='suspended'||musicCtx.state==='interrupted')musicCtx.resume().catch(()=>{});return true} /* v29 interrupted too */catch(e){musicGraphFailed=true;return false}
     }
     function syncVolumeUI(){vol.value=Math.round(maxMusicVolume*100);vol.style.setProperty('--rpm-volume-pct',Math.round(maxMusicVolume*100)+'%');muteIcon.innerHTML=(isMusicMuted||maxMusicVolume<=.0001)?OFF:ON;document.getElementById('rpmMute').setAttribute('aria-label',(isMusicMuted||maxMusicVolume<=.0001)?'Unmute':'Mute')}
     function applyMusicVolume(){const target=effectiveVolume();applyingVolume=true;const graph=ensureMusicGraph();try{audio.defaultMuted=false;if(graph&&musicGain){audio.muted=false;audio.volume=1;musicGain.gain.cancelScheduledValues(musicCtx.currentTime);musicGain.gain.setTargetAtTime(target,musicCtx.currentTime,.012)}else{audio.muted=target<=.0001;audio.volume=target}}catch(e){}applyingVolume=false;syncVolumeUI()}
@@ -10894,12 +10894,12 @@ function ctxTimeForPerf(perf){
   if(ts&&isFinite(ts.contextTime)&&isFinite(ts.outputTime)&&ts.outputTime>0)
    return ts.contextTime+(perf-ts.outputTime)/1000;}}catch(e){}
  var lat=(ctx.outputLatency||ctx.baseLatency||0);
- return ctx.currentTime+(perf-performance.now())/1000-lat;
+ return ctx.currentTime+(perf-performance.now())/1000; /* v32 latency subtraction scheduled beats in the past */
 }
 function scheduleBeat(idx){
  var ctx=A.ctx;if(!ctx||ctx.state!=='running')return false;
  var atPerf=beatPerf(idx),t=ctxTimeForPerf(atPerf);
- if(t<ctx.currentTime-0.03)return false;
+ if(t<ctx.currentTime-0.6)return false; /* v32 clamp late beat instead of dropping */
  var accent=isAccent(idx); /* v30 dong-dong-DA, rotates feet */
  var osc=ctx.createOscillator(),env=ctx.createGain();
  osc.connect(env);env.connect(A.duckGain);
@@ -10921,8 +10921,8 @@ function schedulerTick(){
  var st=status();
  if(grid.active&&st==='RUNNING'&&!AppState.state.isTimeWarping){
   var now=performance.now();
-  var look=document.hidden?1500:140;
-  var nextIdx=Math.max(grid.lastScheduled+1,Math.ceil(beatFloatAt(now-40)));
+  var look=document.hidden?2000:900; /* v32 lookahead survives voice/main-thread jank */
+  var nextIdx=Math.max(grid.lastScheduled+1,Math.ceil(beatFloatAt(now-Math.min(600,beatMs()*0.9)))); /* v32 never skip a beat <1 interval late */
   if(nextIdx>grid.lastScheduled+1)grid.lastScheduled=nextIdx-1; /* skipped while down/muted */
   /* skip beats already past (ctx was down): grid continues, no backfill burst */
   while(beatPerf(nextIdx)<now+look){
@@ -11454,5 +11454,35 @@ window.__RUNPRO_V30__={VERSION:'30.0',render:render,
 })();
 </script>
 
+<script id="runpro-v32-audio">
+/* v32: silent-switch immunity + immediate interruption recovery.
+   audioSession 'playback' is the iOS category that ignores the silent
+   switch for WebAudio + media elements; re-assert on every gesture,
+   voice start and music play because iOS can reset it on interruption. */
+(function(){'use strict';if(window.__RUNPRO_V32__)return;
+var counters={asserts:0,stateChanges:0,immediateRecoveries:0};
+function assertS(){counters.asserts++;try{return window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession();}catch(e){return false;}}
+['pointerdown','touchstart','keydown'].forEach(function(ev){document.addEventListener(ev,assertS,{capture:true,passive:true});});
+var lastCtx=null;
+setInterval(function(){try{
+ var ctx=(typeof AudioApp!=='undefined')?AudioApp.ctx:null;
+ if(ctx&&ctx!==lastCtx){lastCtx=ctx;
+  ctx.addEventListener&&ctx.addEventListener('statechange',function(){counters.stateChanges++;assertS();
+   if(ctx.state!=='running'&&typeof AppState!=='undefined'&&AppState.state.runStatus==='RUNNING'){
+    counters.immediateRecoveries++;
+    if(window.__RUNPRO_V29__)window.__RUNPRO_V29__.requestRecovery('ctx-statechange');
+    try{var pr=ctx.resume();if(pr&&pr.catch)pr.catch(function(){});}catch(e){}
+   }});
+ }
+}catch(e){}},400);
+/* old iOS without audioSession: continuous silent media loop pulls
+   session to playback category (only fallback; modern iOS uses type). */
+ if(!(navigator.audioSession)){try{var loop=document.createElement('audio');loop.loop=true;loop.setAttribute('playsinline','');
+  loop.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+  var prime=function(){var pr=loop.play();if(pr&&pr.catch)pr.catch(function(){});};
+  document.addEventListener('pointerdown',prime,{capture:true,passive:true});}catch(e){}}
+window.__RUNPRO_V32__={VERSION:'32.0',counters:counters,assertSession:assertS};
+})();
+</script>
 </body>
 </html>
