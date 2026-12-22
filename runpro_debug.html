@@ -9,61 +9,36 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Pro Treadmill OS - Tactical Edition (v18.0 / runpro_v18 save-race-rename-gethist)</title>
-<script id="runpro-v52-playback-session">
-/* v52: SINGLE stable playback write, overturning v48 zero-write.
-   v51 device: intro + :10 encouragement COMPLETED in code and
-   beatsScheduled=175, yet Liu heard silence; cadence sound only
-   appeared after playing music (media element). Classic iOS
-   auto/ambient category under the silent switch: WebAudio + TTS
-   muted, media element not muted and wakes the route. Liu hard
-   requirement: voice/beat/music must not change with the silent
-   switch -- only 'playback' gives that.
-   Difference vs v40-v47 (which broke speech): write ONCE inside
-   the start gesture, then NEVER switch -- no transient/playback
-   flapping, no writes around speak(), dual yield + no-repeat
-   already in place. Single variable, device-decidable.
-   Tradeoff, honestly: playback is non-mixing and may pause other
-   apps' audio; in-page music/radio share this page's element.
-   Silent-switch immunity (hard requirement) wins.
-   Re-write only if a later user gesture finds the value no
-   longer 'playback' (e.g. OS reset after backgrounding). */
+<script id="runpro-v53-no-session">
+/* v53: ZERO audioSession writes, back to auto (v51 success config).
+   v52 device verdict: Liu confirmed silent switch OFF, no music,
+   playback written once -- intro completed but :10/:70 encourage
+   faded at char 4 both times. v51 auto: :10 both segments
+   COMPLETED. Playback is not the fix on this device; it is a
+   suspect. Silent-switch immunity is NOT achieved; honestly,
+   writing the category harmed speech in the field test.
+   This shim keeps the API surface, never assigns the type. */
 (function(){'use strict';
 var flags={beat:false,music:false,voice:null};
-var writes=0,log=[];
+var log=[];
 function current(){try{return (navigator.audioSession&&navigator.audioSession.type)||'auto';}catch(e){return 'auto';}}
 function assertPlayback(source){
- var before=current();
- /* v52 gate: legacy callers (unlock/ctx-resume/visibility/beat
-    recovery) must NOT write -- that was v40-47 flapping. Only the
-    start gesture (and gesture refill after an OS reset) writes. */
- if(source!=='start-pointerdown'&&source!=='start-pointerup'&&source!=='gesture-refill'){
-  if(before!=='playback')log.push({at:Date.now(),ev:'ignored-legacy',source:source||null,before:before});
-  return before==='playback';
- }
- if(before==='playback')return true; /* already set: zero writes */
- if(!navigator.audioSession){log.push({at:Date.now(),ev:'unsupported',source:source||null,before:before});return false;}
- try{
-  navigator.audioSession.type='playback';writes++;
-  log.push({at:Date.now(),ev:'write',source:source||null,before:before,after:current(),writes:writes});
-  return current()==='playback';
- }catch(e){
-  log.push({at:Date.now(),ev:'write-failed',source:source||null,before:before,error:String(e&&e.name||e)});
-  return false;
- }
+ log.push({at:Date.now(),ev:'zero-write-v53',source:source||null,before:current()});
+ if(log.length>40)log.splice(0,log.length-40);
+ return false;
 }
 window.__runproAudioSession={
- /* intent setters NEVER write (v52): one stable value all run */
  setBeat:function(on){flags.beat=!!on;return current();},
  setMusic:function(on){flags.music=!!on;return current();},
  setVoice:function(mode){flags.voice=mode||null;return current();},
  release:function(){flags.beat=false;flags.music=false;flags.voice=null;return current();},
  sync:function(){return current();},apply:function(){return current();},
- desired:function(){return 'playback';},
+ desired:function(){return 'auto';},
  current:current,
  assertPlayback:assertPlayback,
  flags:function(){return{beat:flags.beat,music:flags.music,voice:flags.voice};},
  log:function(){return log.slice();},
- stats:function(){return{transitions:writes,deferred:0,applied:current(),pendingWant:null,writes:writes};}
+ stats:function(){return{transitions:0,deferred:0,applied:current(),pendingWant:null,writes:0};}
 };
 window.__runproAssertPlaybackSession=assertPlayback;
 })();
@@ -4460,7 +4435,20 @@ class VoicePlayer {
             /* v48: legacy stored default 1.08 with default style -> 1.0 */
             if ((profile.ttsStyle || 'default') === 'default' && rate === 1.08 && !(job.voiceOverride && Number.isFinite(job.voiceOverride.rate))) rate = 1.0;
             if (job.voiceOverride && Number.isFinite(job.voiceOverride.rate)) rate = job.voiceOverride.rate;
+            /* v53: run-time speech rate fixed 1.0 -- align with the
+               v51 device success (rate 1.0, :10 completed); v52
+               encourage at style rate 1.18 faded at char 4 twice.
+               Intro/control and the style preview keep user rate. */
+            let rateSource = job.voiceOverride ? 'override' : 'profile';
+            if (!job.voiceOverride && ['encourage','preview','warning','emergency','suggestion','fuel'].includes(job.category)) {
+                rate = 1.0; rateSource = 'fixed-1.0-v53';
+            }
+            job._rateSource = rateSource;
             job.expectedMs = this._expectedMs(job.txt, activeLang, rate);
+            /* v53: cap beat-yield hold at this segment's expected
+               duration + 2s; cadence sound can never be held
+               hostage by a dead voice channel again. */
+            try { window.__runproBeatYield?.armCap?.(job.expectedMs + 2000); } catch(e) {}
             const finish = (terminalState, ok, reason) => {
                 if (!this._terminal(job, terminalState, reason)) return; /* stale callback: no-op */
                 if (this._cur === job) this._cur = null;
@@ -4480,7 +4468,10 @@ class VoicePlayer {
                 }, 250);
                 /* v47 adversarial: a failed/deadline-cancelled part must
                    not leave later fragments speaking alone */
-                if (terminalState !== 'COMPLETED' && !job.preflightIntro)
+                /* v53: stall/onend-lost aborts the whole group --
+                   never speak the next segment into a dead channel */
+                if ((terminalState !== 'COMPLETED' || reason === 'onend-lost' ||
+                     reason === 'boundary-stall') && !job.preflightIntro)
                     this._dropQueuedWhere(j => j.group === job.group, 'group-aborted');
                 this._emit('end', job);
                 if (job.cb) { try { job.cb(ok, reason || terminalState); } catch(e) {} }
@@ -4533,8 +4524,9 @@ class VoicePlayer {
                 if (selected) { try { msg.voice = selected; } catch(e) { selected = null; } } /* v48 */
                 msg.rate = rate;
                 if (job.voiceOverride && job.voiceOverride.pitch != null) { msg.pitch = job.voiceOverride.pitch; msg.volume = job.voiceOverride.volume; }
+                else if (job._rateSource === 'fixed-1.0-v53') { msg.pitch = 1; msg.volume = 1; } /* v53 align v51 */
                 else if (style.rate != null) { msg.pitch = style.pitch; msg.volume = style.volume; }
-                if (job.diag) { job.diag.voiceName = selected ? selected.name : '(system default)'; job.diag.lang = msg.lang; job.diag.rate = rate; job.diag.speakSource = job.category + (job.preflightIntro ? ':intro' : '') + ':attempt' + attempt;
+                if (job.diag) { job.diag.voiceName = selected ? selected.name : '(system default)'; job.diag.lang = msg.lang; job.diag.rate = rate; job.diag.rateSource = job._rateSource || null; job.diag.speakSource = job.category + (job.preflightIntro ? ':intro' : '') + ':attempt' + attempt;
                     /* v49 diag: distinguish gesture-window vs residue */
                     job.diag.gestureKind = this._lastGesture.kind;
                     job.diag.gestureAgeMs = this._lastGesture.at ? Date.now() - this._lastGesture.at : null;
@@ -4637,8 +4629,14 @@ class VoicePlayer {
                 let strict = (job.category === 'preview' || job.category === 'control');
                 /* v47: elapsed alone is not near-end evidence when no
                    boundary ever fired (killed at char 3 looks identical) */
+                /* v53: elapsed alone misjudged v52 :10 -- progress
+                   0.25 (char 4/16) but elapsed>=expected*0.85, so
+                   nearEnd/onend-lost COMPLETED and segment 2 spoke
+                   into the dead channel (watchdog 6.3s, beat held
+                   10.2s). Elapsed counts only with progress>=0.5. */
                 let nearEnd = (progress != null && progress >= (strict ? 0.92 : 0.8)) ||
-                    (!_noBoundary && elapsed >= (job.expectedMs || 8000) * (strict ? 0.98 : 0.85));
+                    (!_noBoundary && progress != null && progress >= 0.5 &&
+                     elapsed >= (job.expectedMs || 8000) * (strict ? 0.98 : 0.85));
                 /* v51: NEVER re-speak an audible sentence. This verdict
                    only fires after onstart/onboundary evidence, so the
                    runner already heard the first 3-4 chars; v46-v50
@@ -13129,17 +13127,29 @@ window.__runproBeatYield={
   var now=performance.now();
   var cancelled=scheduledNodes.filter(function(n){return n.atPerf>now;}).length;
   cancelFutureNotes(now);
-  beatYield={at:Date.now(),category:category,cancelled:cancelled};
+  beatYield={at:Date.now(),category:category,cancelled:cancelled,timer:null,capMs:null};
+  /* v53 backstop even before armCap: 15s absolute ceiling */
+  beatYield.timer=setTimeout(function(){if(beatYield)window.__runproBeatYield.release('yield-cap-absolute');},15000);
   logBeatYield('acquire',{category:category,cancelled:cancelled,bpm:grid.bpm,settleMs:250});
   ev('beat.yield_acquire','cancelled='+cancelled);
   return 250;
  },
+ armCap:function(ms){
+  if(!beatYield||!(ms>0))return false;
+  /* deadline from now (segment start); each segment re-arms */
+  if(beatYield.timer)clearTimeout(beatYield.timer);
+  beatYield.capMs=ms;
+  beatYield.timer=setTimeout(function(){
+   if(beatYield)window.__runproBeatYield.release('yield-cap');},ms);
+  return true;
+ },
  release:function(reason){
   if(!beatYield)return false;
   var y=beatYield;beatYield=null;
+  if(y.timer)clearTimeout(y.timer);
   var now=performance.now();
   var nextIdx=Math.ceil(beatFloatAt(now));
-  logBeatYield('release',{reason:reason,heldMs:Date.now()-y.at,cancelled:y.cancelled,
+  logBeatYield('release',{reason:reason,heldMs:Date.now()-y.at,cancelled:y.cancelled,capMs:y.capMs||null,forced:!!(reason&&reason.indexOf('yield-cap')===0),
    nextBeatIdx:nextIdx,nextBeatInMs:Math.round(beatPerf(nextIdx)-now),phaseErrorMs:0,gridActive:grid.active});
   ev('beat.yield_release','held='+(Date.now()-y.at));
   if(grid.active&&status()==='RUNNING')ensureScheduler(); /* next boundary, no re-anchor, no gun */
@@ -14233,7 +14243,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v52',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v53',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
