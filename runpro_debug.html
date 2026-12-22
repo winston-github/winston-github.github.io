@@ -4102,11 +4102,22 @@ class VoicePlayer {
         if (job.diag) job.diag.duckToken = this._duckToken;
         clearTimeout(this.duckTimeout);
         try { window.RunProMusic?.setDuck(true); } catch(e) {} /* music yields, beat does not */
+        /* v50: duck is not enough on iOS -- a playing media element
+           and TTS kill each other (v49 device: boundary char 2,
+           music paused same ms, zombie utterance, retry died the
+           same way). Pause the music BEFORE speak, settle, resume
+           only when voice is truly idle (group finished). */
+        job._musicYieldSettleMs = 0;
+        try { job._musicYieldSettleMs =
+            window.RunProMusic?.yieldForVoice?.(job.category) || 0; } catch(e) {}
+        if (job.diag && job._musicYieldSettleMs)
+            job.diag.musicYieldSettleMs = job._musicYieldSettleMs;
         return this._duckToken;
     }
     _syncDuckForCur(job) {
         if (!this.duckLock || this._duckOwnerId !== job.id) { this._acquireDuck(job); return; }
         try { window.RunProMusic?.setDuck(true); } catch(e) {}
+        try { window.RunProMusic?.yieldForVoice?.(job.category); } catch(e) {} /* v50 re-pause if system unpaused */
     }
     releaseDuck(token) {
         if (token != null && token !== this._duckToken) return false; /* stale owner */
@@ -4117,6 +4128,10 @@ class VoicePlayer {
         if (!this.duckLock) return false;
         this.duckLock = false; this._duckOwnerId = null; clearTimeout(this.duckTimeout);
         try { window.RunProMusic?.setDuck(false); } catch(e) {} /* beat never ducked */
+        /* v50: resume music only when voice is truly idle -- segment
+           gaps and queued groups keep the music paused. */
+        try { if (!this._cur && !this.q.length)
+            window.RunProMusic?.releaseVoiceYield?.('voice-idle'); } catch(e) {}
         return true;
     }
     _forceReleaseDuck() { this._duckToken++; return this.releaseDuck(); }
@@ -4502,6 +4517,13 @@ class VoicePlayer {
                    Intro (gesture sync) and first encourage (start-by
                    deadline) are exempt -- deferred track change
                    protects those instead. */
+                /* v50: speak only after the music-pause settle; retry
+                   re-checks (system may have unpaused the element). */
+                let yieldSettle = job._musicYieldSettleMs || 0;
+                try { yieldSettle = Math.max(yieldSettle,
+                    window.RunProMusic?.yieldForVoice?.(job.category) || 0); } catch(e) {}
+                if (yieldSettle > 0) gap = Math.max(gap, yieldSettle);
+                if (job.diag && yieldSettle) job.diag.musicYieldSettleMs = yieldSettle;
                 let guardMs = (window.__runproMusicGuardUntil || 0) - Date.now();
                 let guardApplies = guardMs > 0 && !job.preflightIntro &&
                     (attempt > 1 || job.category === 'preview' || job.category === 'control');
@@ -7987,8 +8009,8 @@ function setStreamStatus(status,item=cur>=0?RPM_TRACKS[cur]:null){streamStatus=s
 function failAndAdvance(token,item,reason){if(token!==sourceToken||manualStreamStop)return;clearTimeout(loadTimer);clearTimeout(failureTimer);if(item&&isStream(item)&&playIntent&&streamRetryCount<3){streamRetryCount++;streamWaiting=true;playing=true;icon.innerHTML=PAUSE;setStreamStatus('connecting',item);console.warn('Stream retry same source',item.t,streamRetryCount,reason||'unknown');failureTimer=setTimeout(()=>{if(token===sourceToken&&playIntent&&!manualStreamStop)setTrackSource(item,true).catch(()=>{})},1500*Math.pow(2,streamRetryCount-1));return} /* v45: retry the same radio first, never jump away on a transient error */mediaFailed=true;streamWaiting=false;streamWaitingSince=0;playing=false;icon.innerHTML=PLAY;setStreamStatus('failed',item);console.warn('Stream connection failed',item?.t,reason||'unknown');failureTimer=setTimeout(()=>{if(token===sourceToken&&streamStatus==='failed')next()},500)}
 function onSourceReady(token,item){if(token!==sourceToken||!playIntent)return false;try{recoverFails=0;recoverBackoffUntil=0;}catch(e){} /* v40 */clearTimeout(loadTimer);clearStreamTimers();streamRetryCount=0;streamWaitingSince=0; /* v45: recovered stream cancels pending reconnect */mediaFailed=false;streamWaiting=false;playing=true;streamStartedAt=Date.now();setStreamStatus('playing',item);icon.innerHTML=PAUSE;applyMusicVolume();reset();return true}
 function confirmStreamStable(token,item){if(token!==sourceToken||!playIntent||!isStream(item))return;clearTimeout(streamStableTimer);streamStableTimer=setTimeout(()=>{if(token!==sourceToken||!playIntent||audio.paused||audio.readyState<2)return;onSourceReady(token,item)},1800)}
-function markStreamBuffering(){if(cur<0||!isStream(RPM_TRACKS[cur])||!playIntent)return;clearTimeout(timer);timer=null;clearTimeout(streamStableTimer);if(!streamWaitingSince)streamWaitingSince=Date.now();streamWaiting=true;playing=true;icon.innerHTML=PAUSE;show(false)}
-function scheduleStreamRecovery(){if(cur<0||!isStream(RPM_TRACKS[cur])||!playIntent)return;markStreamBuffering();if(streamRetryTimer)return;const token=sourceToken;streamRetryTimer=setTimeout(()=>{streamRetryTimer=null;if(token!==sourceToken||manualStreamStop||!playIntent||cur<0)return;if(!audio.paused&&audio.readyState>=2){streamWaiting=false;streamWaitingSince=0;setStreamStatus('playing',RPM_TRACKS[cur]);return} /* v45: buffering recovered by itself -- do not reload an on-air radio */try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>{})}catch(e){}streamRetryTimer=setTimeout(()=>{streamRetryTimer=null;if(token!==sourceToken||manualStreamStop||!playIntent||cur<0)return;if(!audio.paused&&audio.readyState>=2){streamWaiting=false;streamWaitingSince=0;setStreamStatus('playing',RPM_TRACKS[cur]);return}setTrackSource(RPM_TRACKS[cur],true).catch(()=>{})},2500)},6500)} /* v45: true stall only, play() before any reload */
+function markStreamBuffering(){if(voiceYield)return; /* v50 yield pause is not buffering */ if(cur<0||!isStream(RPM_TRACKS[cur])||!playIntent)return;clearTimeout(timer);timer=null;clearTimeout(streamStableTimer);if(!streamWaitingSince)streamWaitingSince=Date.now();streamWaiting=true;playing=true;icon.innerHTML=PAUSE;show(false)}
+function scheduleStreamRecovery(){if(voiceYield)return; /* v50: never fight the voice yield */ if(cur<0||!isStream(RPM_TRACKS[cur])||!playIntent)return;markStreamBuffering();if(streamRetryTimer)return;const token=sourceToken;streamRetryTimer=setTimeout(()=>{streamRetryTimer=null;if(token!==sourceToken||manualStreamStop||!playIntent||cur<0)return;if(!audio.paused&&audio.readyState>=2){streamWaiting=false;streamWaitingSince=0;setStreamStatus('playing',RPM_TRACKS[cur]);return} /* v45: buffering recovered by itself -- do not reload an on-air radio */try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>{})}catch(e){}streamRetryTimer=setTimeout(()=>{streamRetryTimer=null;if(token!==sourceToken||manualStreamStop||!playIntent||cur<0)return;if(!audio.paused&&audio.readyState>=2){streamWaiting=false;streamWaitingSince=0;setStreamStatus('playing',RPM_TRACKS[cur]);return}setTrackSource(RPM_TRACKS[cur],true).catch(()=>{})},2500)},6500)} /* v45: true stall only, play() before any reload */
 async function setTrackSource(item,autoplay=false){
  if(item&&isStream(item)&&playIntent&&!manualStreamStop&&audio.src&&audio.src===item.u){if(autoplay&&audio.paused){try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>{})}catch(e){}}return true} /* v45: same on-air radio is never reloaded */
  const wanted=(isIOSWebKit&&!isStream(item))?gainAudio:nativeAudio;if(audio!==wanted){try{audio.pause();audio.removeAttribute('src');audio.load()}catch(e){}audio=wanted}
@@ -8019,7 +8041,13 @@ async function setTrackSource(item,autoplay=false){
 }
 function primePausedTrack(){syncProfile();if(cur<0)cur=nextIndex();const item=RPM_TRACKS[cur];if(playIntent||playing){prepareTrackText();return} /* v45: entering PRE_FLIGHT must not kill an on-air radio */if(item&&audio.src&&audio.src===item.u&&audio.readyState>0){playing=false;icon.innerHTML=PLAY;prepareTrackText();return}playIntent=false;setTrackSource(item,false).catch(()=>{});playing=false;icon.innerHTML=PLAY;prepareTrackText()}
 function play(i){streamRetryCount=0;window.__runproMusicGuardUntil=Date.now()+2500;logSwitch('switch',{to:i});syncProfile();try{if(window.__runproAudioSession)__runproAudioSession.setMusic(true,'music-play');}catch(e){}cur=i;lastSwitchAt=Date.now();playIntent=true;trackTitle.textContent=displayTitle(RPM_TRACKS[i]);trackCredit.textContent=RPM_CREDITS[i]||'';prepareTrackText();setTrackSource(RPM_TRACKS[i],true).catch(()=>{})}
-function toggle(){syncProfile();const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&playIntent&&audio.paused&&audio.src){try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleStreamRecovery())}catch(e){scheduleStreamRecovery()}icon.innerHTML=PAUSE;return} /* v45: system-paused radio resumes, tap does not kill it */if(playIntent||playing||!audio.paused){playIntent=false;manualStreamStop=!!(item&&isStream(item));clearStreamTimers();destroyHls();internalMediaReset=true;try{audio.pause();if(manualStreamStop){audio.removeAttribute('src');audio.load()}}catch(e){}setTimeout(()=>internalMediaReset=false,250);streamWaiting=false;playing=false;icon.innerHTML=PLAY;reset()}else if(cur>=0){playIntent=true;manualStreamStop=false;setTrackSource(RPM_TRACKS[cur],true).catch(()=>{})}else play(nextIndex())}
+function toggle(){syncProfile();const item=cur>=0?RPM_TRACKS[cur]:null;
+if(voiceYield){/* v50: tap during voice-yield = stop intent; cancel resume */
+  playIntent=false;manualStreamStop=!!(item&&isStream(item));clearStreamTimers();
+  if(manualStreamStop){destroyHls();internalMediaReset=true;try{audio.pause();audio.removeAttribute('src');audio.load()}catch(e){}setTimeout(()=>internalMediaReset=false,250)}
+  streamWaiting=false;playing=false;icon.innerHTML=PLAY;logYield('manual-stop-during-yield',{stream:!!(item&&isStream(item))});reset();return}
+if(voiceBusy()&&!(playIntent||playing||!audio.paused)){/* v50: starting music under voice kills TTS; defer */
+  deferTrackChange('start',()=>toggle());logYield('start-deferred-under-voice',{});return}if(item&&isStream(item)&&playIntent&&audio.paused&&audio.src){try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleStreamRecovery())}catch(e){scheduleStreamRecovery()}icon.innerHTML=PAUSE;return} /* v45: system-paused radio resumes, tap does not kill it */if(playIntent||playing||!audio.paused){playIntent=false;manualStreamStop=!!(item&&isStream(item));clearStreamTimers();destroyHls();internalMediaReset=true;try{audio.pause();if(manualStreamStop){audio.removeAttribute('src');audio.load()}}catch(e){}setTimeout(()=>internalMediaReset=false,250);streamWaiting=false;playing=false;icon.innerHTML=PLAY;reset()}else if(cur>=0){playIntent=true;manualStreamStop=false;setTrackSource(RPM_TRACKS[cur],true).catch(()=>{})}else play(nextIndex())}
 /* v49: track change vs voice mutual exclusion (non-stream only;
    radio stream path untouched). ended/manual next/repeat while an
    utterance is STARTING/SPEAKING is queued until voice idle
@@ -8031,7 +8059,7 @@ window.__runproMusicSwitchLog=window.__runproMusicSwitchLog||[];
 function voiceBusy(){try{return typeof VoiceApp!=='undefined'&&(VoiceApp.state==='SPEAKING'||VoiceApp.state==='STARTING')}catch(e){return false}}
 function logSwitch(ev,extra){try{window.__runproMusicSwitchLog.push(Object.assign({at:Date.now(),ev,voiceBusy:voiceBusy()},extra||{}));if(window.__runproMusicSwitchLog.length>60)window.__runproMusicSwitchLog.splice(0,window.__runproMusicSwitchLog.length-60)}catch(e){}}
 function deferTrackChange(kind,fn){
-  if(cur>=0&&isStream(RPM_TRACKS[cur])){fn();return} /* radio: never defer/reload */
+  if(cur>=0&&isStream(RPM_TRACKS[cur])&&kind!=='start'){fn();return} /* radio: never defer/reload; v50 starting radio under voice still defers */
   if(!voiceBusy()){fn();return}
   pendingTrackChange={kind,fn,at:Date.now(),intentAtDefer:!!playIntent};logSwitch('deferred',{kind});
   clearInterval(pendingTrackTimer);
@@ -8045,10 +8073,84 @@ function deferTrackChange(kind,fn){
   },400);
 }
 function next(){const b=document.getElementById('rpmNext');b?.blur();b?.classList.remove('rpm-pressed');deferTrackChange('next',()=>play(nextIndex()))}
+/* v50: voice priority, music yields. Device evidence (v49): with a
+   playing media element, iOS pauses the element ~1.5s into TTS and
+   kills the utterance at char 2; duck volume is ignored on iOS and
+   cannot prevent the mutual kill. So: pause BEFORE speak, settle
+   250ms, resume the SAME source after the whole voice group.
+   Radio stream: pause()/play() only -- zero src change, zero
+   load(). The radio is silent for the sentence, then returns;
+   without yielding the voice dies AND the radio is system-paused
+   anyway, so yielding strictly dominates. Manual intent wins:
+   manually paused music never yields/resumes; stopping during
+   voice cancels the resume. */
+let voiceYield=null,voiceYieldResumeTimer=null,voiceYieldResumeAttempts=0;
+window.__runproVoiceMusicYieldLog=window.__runproVoiceMusicYieldLog||[];
+function logYield(ev,extra){try{window.__runproVoiceMusicYieldLog.push(Object.assign({at:Date.now(),ev},extra||{}));if(window.__runproVoiceMusicYieldLog.length>80)window.__runproVoiceMusicYieldLog.splice(0,window.__runproVoiceMusicYieldLog.length-80)}catch(e){}}
+function yieldForVoice(category){
+  if(category==='unlock')return 0;
+  if(voiceYield){
+    if(playIntent&&!audio.paused&&!audio.ended){
+      try{audio.pause()}catch(e){}
+      logYield('repause',{category,stream:voiceYield.stream,settleMs:250});
+      return 250;
+    }
+    return 0;
+  }
+  if(!playIntent||cur<0||audio.ended)return 0; /* manual pause: never yield, never resurrect */
+  const item=RPM_TRACKS[cur],stream=isStream(item),wasPlaying=!audio.paused;
+  voiceYield={at:Date.now(),category,wasPlaying,stream,cur,src:audio.src||''};
+  voiceYieldResumeAttempts=0;clearTimeout(voiceYieldResumeTimer);
+  if(wasPlaying){
+    try{audio.pause()}catch(e){}
+    logYield('pause',{category,stream,settleMs:250,src:voiceYield.src});
+    return 250;
+  }
+  logYield('yield-already-paused',{category,stream,settleMs:0,src:voiceYield.src});
+  return 0;
+}
+function scheduleYieldResumeRetry(){
+  clearTimeout(voiceYieldResumeTimer);
+  const delays=[2000,5000,12000];
+  if(voiceYieldResumeAttempts>=delays.length){logYield('resume-gave-up',{attempts:voiceYieldResumeAttempts});return}
+  voiceYieldResumeTimer=setTimeout(()=>{
+    if(!playIntent||manualStreamStop||cur<0||!audio.paused||voiceBusy()||document.hidden)return;
+    try{const st=typeof AppState!=='undefined'&&AppState.state.runStatus;
+      if(st!=='RUNNING'&&st!=='PRE_FLIGHT')return;}catch(e){}
+    voiceYieldResumeAttempts++;
+    logYield('resume-retry',{attempt:voiceYieldResumeAttempts,stream:cur>=0&&isStream(RPM_TRACKS[cur])});
+    try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleYieldResumeRetry())}
+    catch(e){scheduleYieldResumeRetry()}
+  },delays[voiceYieldResumeAttempts]);
+}
+function releaseVoiceYield(reason){
+  if(!voiceYield)return false;
+  const y=voiceYield;voiceYield=null;
+  const srcSame=(audio.src||'')===y.src;
+  if(!playIntent||manualStreamStop){logYield('resume-skipped-manual',{reason,stream:y.stream,srcSame});return true}
+  let st=null;try{st=typeof AppState!=='undefined'&&AppState.state.runStatus}catch(e){}
+  if(document.hidden||st==='PAUSED'||st==='STOPPED'){
+    if(document.hidden)resumeVisible=true;else resumeRun=true;
+    logYield('resume-deferred-state',{reason,stream:y.stream,srcSame,status:st,hidden:!!document.hidden});
+    return true;
+  }
+  if(audio.ended){logYield('resume-skipped-ended',{reason,stream:y.stream,srcSame});return true}
+  if(!audio.paused){logYield('already-playing',{reason,stream:y.stream,srcSame});return true}
+  logYield('resume',{reason,stream:y.stream,srcSame,heldMs:Date.now()-y.at});
+  try{
+    const pr=audio.play();
+    if(pr&&pr.catch)pr.catch(err=>{
+      logYield('resume-failed',{stream:y.stream,error:String(err&&err.name||err)});
+      scheduleYieldResumeRetry();
+      if(y.stream)scheduleStreamRecovery(); /* v45: play first, reload only on true stall */
+    });
+  }catch(e){logYield('resume-failed',{stream:y.stream,error:String(e&&e.name||e)});scheduleYieldResumeRetry()}
+  return true;
+}
 function syncModeUI(){modeBtn.classList.toggle('mode-repeat',repeatOne);modeBtn.setAttribute('aria-pressed',repeatOne?'true':'false');modeBtn.setAttribute('aria-label',repeatOne?'Repeat current track; press for shuffle':'Shuffle; press to repeat current track');modeIcon.innerHTML=repeatOne?'<path d="M7 6h9.17l-1.59-1.59L16 3l4 4-4 4-1.42-1.41L16.17 8H7a3 3 0 0 0-3 3v1H2v-1a5 5 0 0 1 5-5zm10 12H7.83l1.59 1.59L8 21l-4-4 4-4 1.42 1.41L7.83 16H17a3 3 0 0 0 3-3v-1h2v1a5 5 0 0 1-5 5z"/>':'<path d="M16.5 3H21v4.5l-1.75-1.75-3.7 3.7-1.4-1.4 3.7-3.7L16.5 3zM3 6h3.2c2.25 0 3.5 1.05 4.75 2.7l4.1 5.4c.85 1.12 1.7 1.9 3.15 1.9H19v-2.5l3 3.5-3 3.5V18h-.8c-2.25 0-3.5-1.05-4.75-2.7l-4.1-5.4C8.5 8.78 7.65 8 6.2 8H3V6zm0 10h3.2c1.1 0 1.82-.45 2.5-1.18l1.25 1.65C8.92 17.48 7.78 18 6.2 18H3v-2z"/>';}
 function toggleMode(){repeatOne=!repeatOne;rememberMode();syncModeUI()}
 function pauseSmart(kind){if(playIntent||playing||!audio.paused){const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&kind!=='manual'){playIntent=true;playing=true;resumeRun=false;resumeVisible=false;icon.innerHTML=PAUSE;return} /* v45: no stale resume flag reloads the radio later */if(kind==='visibility'){resumeVisible=playIntent||playing;hiddenAt=Date.now()}if(kind==='run')resumeRun=playIntent||playing;audio.pause();clearStreamTimers();streamWaiting=false;playing=false;if(kind==='manual')playIntent=false;icon.innerHTML=PLAY;reset()}}
-function resumeSmart(kind){if(typeof AppState==='undefined'||AppState.state.runStatus!=='RUNNING'||cur<0)return;if((kind==='visibility'&&!resumeVisible)||(kind==='run'&&!resumeRun))return;playIntent=true;const item=RPM_TRACKS[cur];resumeVisible=false;resumeRun=false;hiddenAt=0;if(item&&audio.src&&audio.src===item.u){if(audio.paused){try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleStreamRecovery())}catch(e){scheduleStreamRecovery()}}return} /* v45: resume existing source, never reload */setTrackSource(item,true).catch(()=>{})}
+function resumeSmart(kind){if(voiceYield||voiceBusy())return; /* v50: releaseVoiceYield owns the resume */ if(typeof AppState==='undefined'||AppState.state.runStatus!=='RUNNING'||cur<0)return;if((kind==='visibility'&&!resumeVisible)||(kind==='run'&&!resumeRun))return;playIntent=true;const item=RPM_TRACKS[cur];resumeVisible=false;resumeRun=false;hiddenAt=0;if(item&&audio.src&&audio.src===item.u){if(audio.paused){try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleStreamRecovery())}catch(e){scheduleStreamRecovery()}}return} /* v45: resume existing source, never reload */setTrackSource(item,true).catch(()=>{})}
 host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;if(host.classList.contains('music-open')){if(!isPreflight())hide(true)}else show(false)});host.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(host.classList.contains('music-open')){if(!isPreflight())hide(true)}else show(false)}});
 ['pointerdown','pointermove','touchstart','touchmove','input','change'].forEach(x=>panel.addEventListener(x,e=>{if(e.target.closest('button,input'))reset()},{passive:true}));panel.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('#rpmTrack')){if(!isPreflight())hide(true);return}if(e.target.closest('button,input')||e.target.closest('#rpmTransport,#rpmVolume')){reset();return}if(e.target===panel&&!isPreflight())hide(true)});restoreMode();modeBtn.onclick=toggleMode;document.getElementById('rpmPlay').onclick=toggle;document.getElementById('rpmNext').onclick=e=>{const b=e.currentTarget;if(b)b.blur();requestAnimationFrame(()=>{if(b)b.blur()});next()}; /* v44: currentTarget is null inside rAF */syncModeUI();
 /* v21 stable native playback path.
@@ -8070,6 +8172,7 @@ host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;i
     let recoverFails=0,recoverBackoffUntil=0;
     function recoverMusicAudio(reason){ /* v29 exported; v40 stream-aware */
     /* v46: never play()/volume-write the stream under a live utterance */
+    if(voiceYield&&!/user|toggle/.test(reason||''))return; /* v50: yield owns pause/resume */
     try{if(typeof VoiceApp!=='undefined'&&VoiceApp.state==='SPEAKING'&&!/user|toggle|play/.test(reason||''))return;}catch(e){}
     try{if(window.__runproAudioSession)__runproAudioSession.setMusic(!!playIntent,'music-recover');}catch(e){}
     ensureMusicGraph();
@@ -8126,8 +8229,8 @@ host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;i
     syncVolumeUI();
   });
   el.addEventListener('error',()=>{if(el!==audio||hls)return; /* v45: hls.js owns fatal errors; element error is not a radio failure */if(!sourceToken||internalMediaReset||typeof audio.onerror==='function')return;const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&playIntent)failAndAdvance(sourceToken,item,audio.error?.code||'media error')});
-  el.addEventListener('waiting',()=>{if(el!==audio)return;if(cur>=0&&isStream(RPM_TRACKS[cur])&&playIntent){streamWaiting=true;playing=true;icon.innerHTML=PAUSE;setStreamStatus('connecting',RPM_TRACKS[cur]);scheduleStreamRecovery();}}); /* v40 wire dead recovery */
-  el.addEventListener('stalled',()=>{if(el!==audio)return;if(cur>=0&&isStream(RPM_TRACKS[cur])&&playIntent){streamWaiting=true;playing=true;icon.innerHTML=PAUSE;scheduleStreamRecovery();}}); /* v40 */
+  el.addEventListener('waiting',()=>{if(el!==audio||voiceYield)return; /* v50 */if(cur>=0&&isStream(RPM_TRACKS[cur])&&playIntent){streamWaiting=true;playing=true;icon.innerHTML=PAUSE;setStreamStatus('connecting',RPM_TRACKS[cur]);scheduleStreamRecovery();}}); /* v40 wire dead recovery */
+  el.addEventListener('stalled',()=>{if(el!==audio||voiceYield)return; /* v50 */if(cur>=0&&isStream(RPM_TRACKS[cur])&&playIntent){streamWaiting=true;playing=true;icon.innerHTML=PAUSE;scheduleStreamRecovery();}}); /* v40 */
   el.addEventListener('pause',()=>{if(el!==audio)return;if(audio.ended||internalMediaReset)return;if(!playIntent){playing=false;icon.innerHTML=PLAY}else if(window.__runproV29NoteMusicPaused){window.__runproV29NoteMusicPaused();}}); /* v29 notify authority */
   el.addEventListener('playing',()=>{if(el!==audio)return;if(cur<0||!playIntent)return;const item=RPM_TRACKS[cur];onSourceReady(sourceToken,item)});
   maxMusicVolume=.8;isMusicMuted=false;applyMusicVolume();
@@ -8150,7 +8253,7 @@ function bindRunState(){
 }
 bindRunState();
 if(!stateBound){let attempts=0,t=setInterval(()=>{attempts++;if(bindRunState()||attempts>100)clearInterval(t)},50)}
-window.RunProMusic={enterPreflight:()=>{preflightPinned=true;clearTimeout(timer);host.classList.add('music-open');panel.setAttribute('aria-hidden','false');primePausedTrack();prepareTrackText(true)},show:()=>show(false),hide:()=>hide(true),play:()=>{if(!playing)toggle()},pause:()=>pauseSmart('manual'),next,setRepeat:v=>{repeatOne=!!v;rememberMode();syncModeUI()},setDuck:setMusicDuck,recover:recoverMusicAudio,getAudioState:()=>({playIntent,playing,paused:audio.paused,ended:audio.ended,ctxState:musicCtx?musicCtx.state:null,duckFactor,volume:maxMusicVolume,readyState:audio.readyState,streamWaiting,streamRetryCount,isStream:cur>=0&&isStream(RPM_TRACKS[cur]),musicGuardUntil:window.__runproMusicGuardUntil||0,pendingTrackChange:!!pendingTrackChange}) /* v40 diag truth */,setMaxVolume:setMaxMusicVolume,getMaxVolume:()=>maxMusicVolume,getState:()=>({cur,trackUrl:cur>=0?trackId(RPM_TRACKS[cur]):'',repeatOne,volume:maxMusicVolume,muted:isMusicMuted,playIntent,resumeVisible,resumeRun}),restoreState:s=>{if(!s||typeof s!=='object')return;let idx=Number.isInteger(s.cur)?s.cur:-1;if(s.trackUrl){const found=RPM_TRACKS.findIndex(x=>trackId(x)===s.trackUrl);if(found>=0)idx=found}if(idx>=0&&idx<RPM_TRACKS.length){cur=idx;primePausedTrack()}repeatOne=!!s.repeatOne;playIntent=!!s.playIntent;resumeVisible=!!s.resumeVisible;resumeRun=!!s.resumeRun;rememberMode();syncModeUI();if(Number.isFinite(+s.volume))setMaxMusicVolume(+s.volume)}};})();</script>
+window.RunProMusic={enterPreflight:()=>{preflightPinned=true;clearTimeout(timer);host.classList.add('music-open');panel.setAttribute('aria-hidden','false');primePausedTrack();prepareTrackText(true)},show:()=>show(false),hide:()=>hide(true),play:()=>{if(!playing)toggle()},pause:()=>pauseSmart('manual'),next,setRepeat:v=>{repeatOne=!!v;rememberMode();syncModeUI()},setDuck:setMusicDuck,recover:recoverMusicAudio,yieldForVoice,releaseVoiceYield,getAudioState:()=>({playIntent,playing,paused:audio.paused,ended:audio.ended,ctxState:musicCtx?musicCtx.state:null,duckFactor,volume:maxMusicVolume,readyState:audio.readyState,streamWaiting,streamRetryCount,isStream:cur>=0&&isStream(RPM_TRACKS[cur]),musicGuardUntil:window.__runproMusicGuardUntil||0,pendingTrackChange:!!pendingTrackChange,voiceYield:!!voiceYield}) /* v40 diag truth */,setMaxVolume:setMaxMusicVolume,getMaxVolume:()=>maxMusicVolume,getState:()=>({cur,trackUrl:cur>=0?trackId(RPM_TRACKS[cur]):'',repeatOne,volume:maxMusicVolume,muted:isMusicMuted,playIntent,resumeVisible,resumeRun}),restoreState:s=>{if(!s||typeof s!=='object')return;let idx=Number.isInteger(s.cur)?s.cur:-1;if(s.trackUrl){const found=RPM_TRACKS.findIndex(x=>trackId(x)===s.trackUrl);if(found>=0)idx=found}if(idx>=0&&idx<RPM_TRACKS.length){cur=idx;primePausedTrack()}repeatOne=!!s.repeatOne;playIntent=!!s.playIntent;resumeVisible=!!s.resumeVisible;resumeRun=!!s.resumeRun;rememberMode();syncModeUI();if(Number.isFinite(+s.volume))setMaxMusicVolume(+s.volume)}};})();</script>
 <script id="runpro-enhanced-v04-ultra-patch">
 /* v04 ultra-distance hardening: bounded export density and serialized iOS audio recovery. */
 (() => {
@@ -14035,7 +14138,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v49',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v50',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -14056,6 +14159,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
           persistMs: session.lastPersistMs || null,
           persistDeferredMs: session.persistDeferredMs || 0,
           musicSwitchLog: (window.__runproMusicSwitchLog || []).slice(),
+          voiceMusicYieldLog: (window.__runproVoiceMusicYieldLog || []).slice(),
           sessionWrites: (window.__runproAudioSession ? __runproAudioSession.stats().writes : null)
         };
       } catch (e) {}
