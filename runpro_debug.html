@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Pro Treadmill OS - Tactical Edition (v18.0 / runpro_v18 save-race-rename-gethist)</title>
-<script id="runpro-v44-audio-session">
+<script id="runpro-v45-audio-session">
 /* v44 audio session manager (SPEC-V44). v40 intent-following switched
    type per voice category and per instantaneous music paused state;
    the v6 layer additionally overwrote the legacy assert to force
@@ -30,7 +30,7 @@
 (function(){'use strict';
 var flags={beat:false,music:false,voice:null};
 var log=[];var applied='auto';var fallback=false;
-var transitions=0,deferredCount=0,pendingTimer=null,pendingWant=null,lastDeferKey='',fallbackFor=null;
+var transitions=0,deferredCount=0,pendingTimer=null,pendingWant=null,lastDeferKey='',fallbackFor=null,rejectedFor=null;
 function runStatus(){try{return AppState.state.runStatus;}catch(e){return 'STOPPED';}}
 function runActive(){var st=runStatus();return st==='PRE_FLIGHT'||st==='RUNNING'||st==='PAUSED';}
 function speakingStarted(){
@@ -59,6 +59,7 @@ function doApply(want,reason){
  }catch(e){readback='error:'+(e&&e.name||e);}
  applied=readback||want;
  fallbackFor=fallback?want:null;
+ rejectedFor=(readback&&readback!==want&&!fallback)?want:null;
  if(from!==applied){
   transitions++;
   pushLog({at:Date.now(),from:from,desired:want,applied:applied,fallback:fallback,
@@ -86,6 +87,7 @@ function apply(reason){
  /* transient rejected -> playback fallback satisfies the intent;
     do not rewrite type on every watchdog sync */
  if(fallbackFor===want&&applied==='playback')return applied;
+ if(rejectedFor===want)return applied; /* v45: a type iOS rejected is not rewritten every watchdog sync */
  if(want===applied){pendingWant=null;if(pendingTimer){clearTimeout(pendingTimer);pendingTimer=null;}lastDeferKey='';return applied;}
  /* never switch type under a started utterance (v43 kill pattern) */
  if(speakingStarted()){schedule(want,reason,700,'speaking');return applied;}
@@ -1889,7 +1891,7 @@ input,select{min-width:0;max-width:100%}
 
 <div class="fc-bar-wrap"><div class="fc-bar-fat" id="sumFatBar" style="width:50%;"></div><div class="fc-bar-carb" id="sumCarbBar" style="width:50%;"></div></div>
 <div class="fc-labels">
-<div class="fc-label-fat"><svg viewBox="0 0 24 24" class="fc-icon"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8zM7.83 14c.37 0 .67.26.74.62 1.09 5.92 6.21 6.33 6.57.41.05.7.44.65.85-.05.41-.44.7-.85.65-.68-.07-6.53-.98-7.85-8.08-.07-.39.19-.75.58-.82.13-.02.26.04.4.21z"/></svg><span id="sumLblFat" data-i18n="lbl_fat"></span> <span data-bind="sumFatCal">0</span></div>
+<div class="fc-label-fat"><svg viewBox="0 0 24 24" class="fc-icon"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8zM8.5 14.5c.4 2.3 1.8 3.5 3.5 3.5s3.1-1.2 3.5-3.5c.1-.5-.6-.8-.9-.4-.6.8-1.5 1.2-2.6 1.2s-2-.4-2.6-1.2c-.3-.4-1-.1-.9.4z"/></svg><span id="sumLblFat" data-i18n="lbl_fat"></span> <span data-bind="sumFatCal">0</span></div>
 <div class="fc-label-carb"><svg viewBox="0 0 24 24" class="fc-icon"><use href="#icon-lightning"></use></svg><span id="sumLblCarb" data-i18n="lbl_carb"></span> <span data-bind="sumCarbCal">0</span></div>
 </div>
 </div>
@@ -1949,7 +1951,7 @@ input,select{min-width:0;max-width:100%}
 <div id="numpadOverlay">
 <div class="numpad-header">
 <span class="numpad-title" id="npTitle">Input</span>
-<span class="numpad-val" id="npVal"></span>
+<span class="numpad-val" id="npVal"></span><button id="npDone" type="button" style="margin-left:auto;min-width:64px;min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid #333;background:#1c1c1e;color:#fff;font-size:1rem;font-weight:700">完成</button>
 </div>
 <div class="numpad-grid">
 <button class="np-btn" data-key="1">1</button><button class="np-btn" data-key="2">2</button><button class="np-btn" data-key="3">3</button>
@@ -1989,7 +1991,7 @@ const i18n = {
         phases: { warmup: "暖身", steep: "爬坡", sprint: "衝刺", recovery: "恢復", steady: "巡航", exhaust: "力竭", cooldown: "緩和", base: "基底" },
         cats: { 'FAT_BURN': '燃脂', 'ENDURANCE': '耐力', 'HIIT': '間歇', 'HILL': '爬坡', 'WALK': '健走', 'ULTRA': '超馬', 'STEADY': '勻速', 'TENK': '萬米', 'RACE': '賽事' },
         prog: {
-            p0: ["增肌減脂護肌", "75% 燃脂區間錨定，適度高坡度抗阻，完美保護肌肉。"], p1: ["高效燃脂王", "最大化 Zone 2 搭配精準高強度，後燃極大化。"], p2: ["有氧耐力底層", "經典巡航，鍛鍊脂肪氧化。"],
+            p0: ["增肌減脂護肌", "75% 燃脂區間維持，適度高坡度抗阻，完美保護肌肉。"], p1: ["高效燃脂王", "最大化 Zone 2 搭配精準高強度，後燃極大化。"], p2: ["有氧耐力底層", "經典巡航，鍛鍊脂肪氧化。"],
             p3: ["標準穩健型", "黃金平衡，低皮質醇留肌訊號。"], p4: ["1:1 法特萊克", "快慢交替，隨機刺激心肺系統。"], p5: ["體能進階型", "拉高 Z4 坡度抗阻，刺激 mTOR 肌肉生長。"], 
             p6: ["陡坡攻頂", "模擬高海拔爬升，強迫後側鍊發力。"], p7: ["雙峰間歇型", "極端切換。強迫細胞適應，提升粒線體密度。"], p8: ["5x5 VO2Max", "針對最大攝氧量的間歇打擊。"],
             p9: ["強化後燃型", "長時間維持乳酸閾值，突破平台期。"], p10: ["奧林匹克決賽", "無情的變速與爬坡綜合體。"], p11: ["金字塔精緻走", "細緻緩緩升坡，零衝擊完美護膝。"], 
@@ -2000,7 +2002,7 @@ const i18n = {
             p23: ["超馬進階抗疲勞", "拉高巡航速度與坡度，模擬真實賽道肌肉動態轉換。"], p24: ["超馬極限燃脂巡航", "榨取臀大肌推蹬力，挑戰嚴苛高壓下的有氧臨界點。"], p25: ["恢復勻速", "低負荷固定節奏，適合恢復日與輕鬆活動。"], p26: ["輕鬆勻速", "舒適固定速度，穩定累積日常基礎跑量。"], p27: ["有氧勻速", "固定速度搭配輕微坡度，建立穩定有氧耐力。"], p28: ["穩態勻速", "中等強度持續巡航，訓練長時間輸出效率。"], p29: ["戶外感勻速", "固定主速度搭配輕坡，模擬自然道路阻力。"], p30: ["起伏勻速", "速度維持穩定，坡度分段柔和起伏。"], p31: ["11公里組", "建議距離11.2K，建議時間71分鐘 (1:11)"], p32: ["22公里組", "建議距離22.4K，建議時間139分鐘 (2:19)"], p33: ["44公里全馬組", "建議距離44.8K，建議時間282分鐘 (4:42)"], p34: ["50公里組", "建議距離50.0K，建議時間318分鐘 (5:18)"], p35: ["50英里組", "建議距離80.5K，建議時間528分鐘 (8:48)"], p36: ["100公里組", "建議距離100.0K，建議時間697分鐘 (11:37)"], p37: ["100英里組", "建議距離160.9K，建議時間1246分鐘 (20:46)"], p38: ["萬米60分組", "10.0K・60分鐘・平均6:00/km，先求輕鬆完成"], p39: ["萬米58分組", "10.0K・58分鐘・平均5:48/km，輕鬆完成再進下一組"], p40: ["萬米56分組", "10.0K・56分鐘・平均5:36/km，輕鬆完成再進下一組"], p41: ["萬米54分組", "10.0K・54分鐘・平均5:24/km，輕鬆完成再進下一組"], p42: ["萬米52分組", "10.0K・52分鐘・平均5:12/km，輕鬆完成再進下一組"], p43: ["萬米50分組", "10.0K・50分鐘・平均5:00/km，目標組不衝刺"]
         },
         intro: {
-            p0: "增肌減脂護肌。燃脂區間錨定，適度高坡度抗阻。保護肌肉。", p1: "高效燃脂王。最大化燃脂區間，搭配精準高強度。極大化後燃。", p2: "有氧耐力底層。這是一趟經典巡航。專注鍛鍊脂肪燃燒。",
+            p0: "增肌減脂護肌。燃脂區間維持，適度高坡度抗阻。保護肌肉。", p1: "高效燃脂王。最大化燃脂區間，搭配精準高強度。極大化後燃。", p2: "有氧耐力底層。這是一趟經典巡航。專注鍛鍊脂肪燃燒。",
             p3: "標準穩健型。最穩定的黃金平衡。保留珍貴的肌肉。", p4: "一比一法特萊克。快慢交替變速跑。隨機刺激心肺系統。", p5: "體能進階型。利用高有氧壓力與坡度。對大肌群抗阻刺激。",
             p6: "陡坡攻頂。模擬高海拔爬升。強迫後側動力鍊全面發力。", p7: "雙峰間歇型。極端切換。強迫細胞適應，提升粒線體密度。", p8: "五乘五間歇。針對心肺極限的殘酷打擊。請撐住。",
             p9: "強化後燃型。長時間維持乳酸閾值。突破平台期。", p10: "奧林匹克決賽。無情的變速與爬坡。展現你的實力。", p11: "金字塔精緻走。細緻緩緩升坡。零衝擊完美護膝。",
@@ -2008,7 +2010,7 @@ const i18n = {
             p15: "雙峰越野走。模擬雙峰起伏。高低陡緩深層活化。", p16: "法特萊克巡航。快慢坡度交替。微幅刺激心肺肌力。", p17: "高低階梯走。陡坡交替變換。深度刺激臀腿肌群。",
             p18: "高原推進跑。高原式緩步提速。末段微幅釋放爆發。", p19: "波浪起伏跑。速度坡度反向聯動。分散關節局部壓力。", p20: "多階梯超慢跑。微幅密集控速。引導心率極平穩巡航。",
             p21: "超馬日常基底走跑。微微流汗黃金強度，適合天天累積有氧體質。", p22: "超馬體感基準線。鎖定目標配速，建構超馬賽事關鍵抗疲勞力。",
-            p23: "超馬進階抗疲勞。拉高速度與坡度，模擬真實賽道動態轉換。", p24: "超馬極限燃脂巡航。榨取推蹬力，挑戰嚴苛高壓有氧臨界點。",p25:"恢復勻速。維持低負荷固定節奏。",p26:"輕鬆勻速。從容累積基礎跑量。",p27:"有氧勻速。穩定建立有氧耐力。",p28:"穩態勻速。維持中等強度效率。",p29:"戶外感勻速。固定速度搭配輕坡。",p30:"起伏勻速。速度固定，坡度柔和變化。",p31:"11公里組。全程1%坡度，依賽事分段速度執行。",p32:"22公里組。全程1%坡度，依賽事分段速度執行。",p33:"44公里全馬組。全程1%坡度，依賽事分段速度執行。",p34:"50公里組。全程1%坡度，依賽事分段速度執行。",p35:"50英里組。全程1%坡度，依賽事分段速度執行。",p36:"100公里組。全程1%坡度，依賽事分段速度執行。",p37:"100英里組。全程1%坡度，依賽事分段速度執行。",p38:"萬米60分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。", p39:"萬米58分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。", p40:"萬米56分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。", p41:"萬米54分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。", p42:"萬米52分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。", p43:"萬米50分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。"
+            p23: "超馬進階抗疲勞。拉高速度與坡度，模擬真實賽道動態轉換。", p24: "超馬極限燃脂巡航。榨取推蹬力，挑戰嚴苛高壓有氧臨界點。",p25:"恢復勻速。維持低負荷固定節奏。",p26:"輕鬆勻速。從容累積基礎跑量。",p27:"有氧勻速。穩定建立有氧耐力。",p28:"穩態勻速。維持中等強度效率。",p29:"戶外感勻速。固定速度搭配輕坡。",p30:"起伏勻速。速度固定，坡度柔和變化。",p31:"11公里組。全程1%坡度，依賽事分段速度執行。開始前先熱身，身體不適就降速或停下。",p32:"22公里組。全程1%坡度，依賽事分段速度執行。開始前先熱身，身體不適就降速或停下。",p33:"44公里全馬組。全程1%坡度，依賽事分段速度執行。開始前先熱身，身體不適就降速或停下。",p34:"50公里組。全程1%坡度，依賽事分段速度執行。開始前先熱身，身體不適就降速或停下。",p35:"50英里組。全程1%坡度，依賽事分段速度執行。開始前先熱身，身體不適就降速或停下。",p36:"100公里組。全程1%坡度，依賽事分段速度執行。開始前先熱身，身體不適就降速或停下。",p37:"100英里組。全程1%坡度，依賽事分段速度執行。開始前先熱身，身體不適就降速或停下。",p38:"萬米60分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。", p39:"萬米58分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。", p40:"萬米56分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。", p41:"萬米54分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。", p42:"萬米52分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。", p43:"萬米50分組。全程零坡度，前段慢慢加速，後段穩定不衝刺。開始前先熱身，身體不適就降速或停下。"
         },
         warn_save: "資料已儲存", warn_short: "訓練時間過短，紀錄已作廢",
         msg_voice_to_zh: "語音已切換為：中文", msg_voice_to_en: "語音已切換為：English",
@@ -2082,7 +2084,7 @@ const i18n = {
             p15: "Double Peak Walk. Deep glute engagement through varying slopes.", p16: "Fartlek Cruise. Dynamic pacing and slope variations.", p17: "Step-Incline Walk. Alternating steep slopes. Deep glute activation.",
             p18: "Plateau Cruise. Steady pacing with a late energy burst.", p19: "Wave Run. Dynamic decoupling. Distributes joint pressure evenly.", p20: "Multi-Step LSD. Ultra-stable cruise with dense speed staging.",
             p21: "Ultra Base Builder. Daily golden intensity for aerobic foundation.", p22: "Ultra Target Pacer. Lock into your core pace. Resist fatigue.",
-            p23: "Ultra Advanced Endurance. Simulate real race muscular transitions.", p24: "Ultra Extreme Cruise. Maximize glute drive. Push your threshold.",p25:"Recovery Steady. Hold a light fixed rhythm.",p26:"Easy Steady. Build comfortable daily mileage.",p27:"Aerobic Steady. Maintain stable aerobic output.",p28:"Steady Endurance. Hold efficient moderate effort.",p29:"Road Feel. Keep a fixed pace with light grade.",p30:"Rolling Steady. Hold speed across gentle grades.",p31:"11K Division. Hold 1% incline throughout and follow the race-stage speeds.",p32:"22K Division. Hold 1% incline throughout and follow the race-stage speeds.",p33:"44K Marathon Division. Hold 1% incline throughout and follow the race-stage speeds.",p34:"50K Division. Hold 1% incline throughout and follow the race-stage speeds.",p35:"50-Mile Division. Hold 1% incline throughout and follow the race-stage speeds.",p36:"100K Division. Hold 1% incline throughout and follow the race-stage speeds.",p37:"100-Mile Division. Hold 1% incline throughout and follow the race-stage speeds.",p38:"TENK 60 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong.",p39:"TENK 58 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong.",p40:"TENK 56 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong.",p41:"TENK 54 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong.",p42:"TENK 52 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong.",p43:"TENK 50 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong."
+            p23: "Ultra Advanced Endurance. Simulate real race muscular transitions.", p24: "Ultra Extreme Cruise. Maximize glute drive. Push your threshold.",p25:"Recovery Steady. Hold a light fixed rhythm.",p26:"Easy Steady. Build comfortable daily mileage.",p27:"Aerobic Steady. Maintain stable aerobic output.",p28:"Steady Endurance. Hold efficient moderate effort.",p29:"Road Feel. Keep a fixed pace with light grade.",p30:"Rolling Steady. Hold speed across gentle grades.",p31:"11K Division. Hold 1% incline throughout and follow the race-stage speeds. Warm up first, and slow down or stop if anything feels wrong.",p32:"22K Division. Hold 1% incline throughout and follow the race-stage speeds. Warm up first, and slow down or stop if anything feels wrong.",p33:"44K Marathon Division. Hold 1% incline throughout and follow the race-stage speeds. Warm up first, and slow down or stop if anything feels wrong.",p34:"50K Division. Hold 1% incline throughout and follow the race-stage speeds. Warm up first, and slow down or stop if anything feels wrong.",p35:"50-Mile Division. Hold 1% incline throughout and follow the race-stage speeds. Warm up first, and slow down or stop if anything feels wrong.",p36:"100K Division. Hold 1% incline throughout and follow the race-stage speeds. Warm up first, and slow down or stop if anything feels wrong.",p37:"100-Mile Division. Hold 1% incline throughout and follow the race-stage speeds. Warm up first, and slow down or stop if anything feels wrong.",p38:"TENK 60 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong.",p39:"TENK 58 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong.",p40:"TENK 56 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong.",p41:"TENK 54 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong.",p42:"TENK 52 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong.",p43:"TENK 50 minutes. Flat throughout. Build up gradually early, stay steady late, no sprint finish. Warm up first, and slow down or stop if anything feels wrong."
         },
         warn_save: "Profile Saved", warn_short: "Workout too short, discarded.",
         msg_voice_to_zh: "Voice changed to: 中文", msg_voice_to_en: "Voice changed to: English",
@@ -2872,11 +2874,20 @@ const PROG_CATEGORIES = {
     'RACE': [31,32,33,34,35,36,37]
 };
 
-/* v41 TENK meta: selecting a TENK programme (or switching to the TENK
-   category, which restores the remembered programme) applies its target
-   time/distance, shown on the card. Manual edits afterwards stand until
-   the programme is selected again. Other programmes are unaffected. */
+/* v41 TENK meta + v45 RACE meta: selecting a programme with meta (or
+   switching to its category, which restores the remembered programme)
+   applies the card's suggested target time/distance. Manual edits
+   afterwards stand until the programme is selected again. RACE segment
+   integrals match the suggested distance within 0.09 km (one-decimal
+   rounding). Other programmes are unaffected. */
 const PROG_META = {
+    31: { tTime: 71, tKm: 11.2, tolKm: 0.1 },
+    32: { tTime: 139, tKm: 22.4, tolKm: 0.1 },
+    33: { tTime: 282, tKm: 44.8, tolKm: 0.1 },
+    34: { tTime: 318, tKm: 50.0, tolKm: 0.1 },
+    35: { tTime: 528, tKm: 80.5, tolKm: 0.1 },
+    36: { tTime: 697, tKm: 100.0, tolKm: 0.1 },
+    37: { tTime: 1246, tKm: 160.9, tolKm: 0.1 },
     38: { tTime: 60, tKm: 10.0 },
     39: { tTime: 58, tKm: 10.0 },
     40: { tTime: 56, tKm: 10.0 },
@@ -2953,7 +2964,7 @@ const PROGRAM_REGISTRY_AUDIT = (() => {
             const seg = segs.find(x => pct <= x[0] + 0.001) || segs[segs.length - 1];
             dist += seg[1] / 60;
         }
-        if(Math.abs(dist - meta.tKm) > 0.01) errors.push(`meta-dist:${pid}:${dist.toFixed(3)}`);
+        if(Math.abs(dist - meta.tKm) > (meta.tolKm || 0.01)) errors.push(`meta-dist:${pid}:${dist.toFixed(3)}`); /* v45: RACE suggested km is one-decimal */
     });
     if(errors.length) console.error('Program registry audit failed', errors);
     return Object.freeze({ count:ids.length, errors:Object.freeze(errors) });
@@ -3244,8 +3255,8 @@ class PhysioEngine {
         let pMaxLac = 12.0 + (vo2 > 0 ? (vo2 - 40)*0.1 : 0) + (smmRatio - 0.35)*15 - ((m.age ?? 40)-30)*0.05;
         pMaxLac = Math.min(18.0, Math.max(6.0, pMaxLac));
 
-        if (!m.catMemory) m.catMemory = { 'FAT_BURN': 1, 'ENDURANCE': 2, 'HIIT': 4, 'HILL': 6, 'WALK':11,'ULTRA':21,'STEADY':25,'TENK':38 };
-        if(m.catMemory&&m.catMemory['ULTRA']===undefined)m.catMemory['ULTRA']=21;if(m.catMemory&&m.catMemory['STEADY']===undefined)m.catMemory['STEADY']=25;if(m.catMemory&&m.catMemory['TENK']===undefined)m.catMemory['TENK']=38;
+        if (!m.catMemory) m.catMemory = { 'FAT_BURN': 1, 'ENDURANCE': 2, 'HIIT': 4, 'HILL': 6, 'WALK':11,'ULTRA':21,'STEADY':25,'TENK':38,'RACE':31 };
+        if(m.catMemory&&m.catMemory['ULTRA']===undefined)m.catMemory['ULTRA']=21;if(m.catMemory&&m.catMemory['STEADY']===undefined)m.catMemory['STEADY']=25;if(m.catMemory&&m.catMemory['TENK']===undefined)m.catMemory['TENK']=38;if(m.catMemory&&m.catMemory['RACE']===undefined)m.catMemory['RACE']=31; /* v45 */
 
         let incStep = m.incStep ?? 0.5; let timeStep = m.timeStep ?? 10;
         let legacyMinSpd=Math.max(0.1,m.minSpd??2.0),legacyMinInc=Math.max(0,m.mnInc??0.0);
@@ -5001,7 +5012,7 @@ class VoicePlayer {
         } catch(e) {}
         let tasks = this.diagSnapshot();
         let counts = {}; tasks.forEach(t => { counts[t.state] = (counts[t.state] || 0) + 1; });
-        let payload = { app: 'runpro', titleVersion: 'v18.0', voiceLayer: 'v44',
+        let payload = { app: 'runpro', titleVersion: 'v18.0', voiceLayer: 'v45',
             audioSessionLog: (window.__runproAudioSession ? __runproAudioSession.log() : []),
             channelLog: this._channelLog.slice(), toggleLog: this._toggleLog.slice(),
             probeLog: this._probeLog.slice(), osFlags: this._osFlags(), voiceOn: (() => { try { let pp = AppState.state.profiles[AppState.state.activeP]; return pp ? pp.voiceOn !== false : null; } catch(e) { return null; } })(), minimalVoice: (() => { try { return !!AppState.state.minimalVoice; } catch(e) { return null; } })(),
@@ -5277,7 +5288,7 @@ class InAppNumpad {
         this.overlay = document.getElementById('numpadOverlay'); this.catcher = document.getElementById('numpadClickCatcher');
         this.valEl = document.getElementById('npVal'); this.titleEl = document.getElementById('npTitle');
         this.targetInput = null; this.valStr = ''; this.isDecimal = false;
-        this.catcher.addEventListener('click', () => this.close());
+        this.catcher.addEventListener('click', () => this.close());document.getElementById('npDone')?.addEventListener('click',()=>this.close()); /* v45: visible done, pause/end no longer trapped under keypad */
         this.overlay.addEventListener('click', e => {
             let btn = e.target.closest('.np-btn'); if(!btn) return; let key = btn.dataset.key;
             if(key === 'del') { this.valStr = this.valStr.slice(0, -1); }
@@ -5291,7 +5302,7 @@ class InAppNumpad {
         if(AppState.state.isDraggingFuel) return;
         if(document.activeElement) document.activeElement.blur();
         AudioApp.setMute(true); this.targetInput = inputEl; let profile=AppState.state.profiles[AppState.state.activeP]||{},lang=profile.lang==='en'?'en':'zh'; let map={Age:['年齡','Age'],Weight:['體重','Weight'],Height:['身高','Height'],Inseam:['腿長（跨下）','Inseam'],SMM:['骨骼肌','Skeletal Muscle'],'Body Fat':['體脂肪','Body Fat'],ECW:['細胞外水比','ECW/TBW'],VO2Max:['最大攝氧量','VO₂Max'],'Base Max Inc':['基準最高坡','Base Max Incline'],'Base Max Spd':['基準最高速','Base Max Speed'],'Warm-up Incline':['暖身坡度','Warm-up Incline'],'Warm-up Speed':['暖身速度','Warm-up Speed'],'Cool-down Incline':['緩和坡度','Cool-down Incline'],'Cool-down Speed':['緩和速度','Cool-down Speed'],'Resting HR':['安靜心率','Resting HR'],'Max HR':['最大心率','Max HR'],'HW Max Inc':['硬體最高坡','Hardware Max Incline'],'HW Max Spd':['硬體最高速','Hardware Max Speed'],'HW Min Inc':['硬體最低坡','Hardware Min Incline'],'HW Min Spd':['硬體最低速','Hardware Min Speed'],'Target Incline (%)':['目標坡度 (%)','Target Incline (%)'],'Target Speed (kph)':['目標速度 (kph)','Target Speed (kph)'],'Target Speed (mph)':['目標速度 (mph)','Target Speed (mph)'],Input:['輸入','Input']}; let pair=map[title]||null; this.titleEl.textContent=pair?pair[lang==='zh'?0:1]:title; this.isDecimal = isDecimal;
-        this.valStr = inputEl.value; this.valEl.textContent = this.valStr || '0';
+        let _nv=parseFloat(inputEl.value);this.valStr=Number.isFinite(_nv)?String(Math.round(_nv*10)/10):(inputEl.value||'');this.valEl.textContent=this.valStr||'0';{let db=document.getElementById('npDone');if(db)db.textContent=lang==='zh'?'完成':'Done';} /* v45: no raw float */
         this.overlay.classList.add('show'); this.catcher.classList.add('show');
     }
     close() { this.overlay.classList.remove('show'); this.catcher.classList.remove('show'); this.targetInput = null; AudioApp.setMute(false); }
@@ -6095,7 +6106,7 @@ class AppController {
                     this.updateI18n(); this.updateUIDataOnly(); this.charts.drawAll();
                 } else if(c.id==='segIncStep'){p.incStep=parseFloat(b.dataset.val);let hb=this.getProfileHardwareBounds(p.unit!=='imperial');p.warmInc=Utils.clamp(Utils.roundInc(p.warmInc??p.mnInc??0,p.incStep),hb.minInc,hb.maxInc);p.coolInc=Utils.clamp(Utils.roundInc(p.coolInc??p.mnInc??0,p.incStep),hb.minInc,hb.maxInc);let wi=document.getElementById('rmWarmInc'),ci=document.getElementById('rmCoolInc');if(wi)wi.value=p.warmInc.toFixed(1);if(ci)ci.value=p.coolInc.toFixed(1);this.saveData();this.recalc(true);}
                 else if (c.id === 'segTimeStep') {
-                    p.timeStep = parseInt(b.dataset.val); if (p.tTime % p.timeStep !== 0) p.tTime = Math.ceil(p.tTime / p.timeStep) * p.timeStep;
+                    p.timeStep = parseInt(b.dataset.val); /* v45: changing dial precision must not round away an exact meta time (71/139/58...); syncDials inserts the exact value */
                     this.saveData(); this.syncDialsToProfile(); this.recalc(true);
                 }
                 this.autoFillRHR();
@@ -6188,7 +6199,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
       }
     layoutPhaseAllocation(wp,mp,cp,items){if(this._phaseLayoutRAF)cancelAnimationFrame(this._phaseLayoutRAF);this._phaseLayoutRAF=requestAnimationFrame(()=>this._phaseLayoutRAF=requestAnimationFrame(()=>{this._phaseLayoutRAF=0;this.positionPhaseLabels(wp,mp,cp);this.resolvePhasePercentVisibility(wp,mp,cp,items);}));}
     updatePhaseAllocationUI(){let w=document.getElementById('warmPctSlider'),e=document.getElementById('mainEndSlider');if(!w||!e)return;let wp=Utils.clamp(Math.round(Number(w.value)),0,40),ep=Utils.clamp(Math.round(Number(e.value)),Math.max(60,wp+20),100),cp=Utils.clamp(100-ep,0,Math.min(40,80-wp)),mp=100-wp-cp;ep=wp+mp;w.value=wp;e.value=ep;let p=AppState.state.profiles[AppState.state.activeP]||{},total=Math.max(0,Math.round(Number(p.tTime)||0)),mins=PhysioEngine.allocatePhaseMinutes(total,wp,cp),safe=(a,b,c)=>`${Math.max(a,.0001)}fr ${Math.max(b,.0001)}fr ${Math.max(c,.0001)}fr`;document.getElementById('phasePcts').style.gridTemplateColumns=safe(wp,mp,cp);document.getElementById('phaseWarmFill').style.width=`${wp}%`;document.getElementById('phaseMainFill').style.left=`${wp}%`;document.getElementById('phaseMainFill').style.width=`${mp}%`;document.getElementById('phaseCoolFill').style.width=`${cp}%`;document.getElementById('warmBoundary').style.left=`${wp}%`;document.getElementById('coolBoundary').style.left=`${ep}%`;document.getElementById('warmPctText').textContent=`${wp}%`;document.getElementById('mainPctText').textContent=`${mp}%`;document.getElementById('coolPctText').textContent=`${cp}%`;let suffix=p.lang==='zh'?' 分':' mins',items=[{text:mins.warm,suffix},{text:mins.main,suffix},{text:mins.cool,suffix}];['warmMinText','mainMinText','coolMinText'].forEach((id,i)=>document.getElementById(id).textContent=`${items[i].text}${suffix}`);this.layoutPhaseAllocation(wp,mp,cp,items);}
-    bindPhaseAllocation(){let w=document.getElementById('warmPctSlider'),e=document.getElementById('mainEndSlider'),shell=document.querySelector('.phase-slider-shell'),wb=document.getElementById('warmBoundary'),cb=document.getElementById('coolBoundary');if(!w||!e||!shell||w.dataset.bound==='1')return;w.dataset.bound=e.dataset.bound='1';let drag=null,lastPct=null,toPct=ev=>{let r=shell.getBoundingClientRect();return Utils.clamp(Math.round((ev.clientX-r.left)/Math.max(1,r.width)*100),0,100);};let start=(kind,ev)=>{drag=kind;lastPct=null;ev.preventDefault();ev.currentTarget.setPointerCapture?.(ev.pointerId);};wb.addEventListener('pointerdown',ev=>start('warm',ev));cb.addEventListener('pointerdown',ev=>start('cool',ev));let move=ev=>{if(!drag)return;ev.preventDefault();let pct=toPct(ev);if(pct===lastPct)return;lastPct=pct;if(drag==='warm'){w.value=Utils.clamp(pct,0,40);if(Number(e.value)-Number(w.value)<20)e.value=Number(w.value)+20;}else e.value=Utils.clamp(pct,Math.max(60,Number(w.value)+20),100);this.updatePhaseAllocationUI();};let stop=ev=>{if(!drag)return;drag=null;lastPct=null;ev.preventDefault();this.updatePhaseAllocationUI();this.saveData();};window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',stop,{passive:false});window.addEventListener('pointercancel',stop,{passive:false});}
+    bindPhaseAllocation(){let w=document.getElementById('warmPctSlider'),e=document.getElementById('mainEndSlider'),shell=document.querySelector('.phase-slider-shell'),wb=document.getElementById('warmBoundary'),cb=document.getElementById('coolBoundary');if(!w||!e||!shell||w.dataset.bound==='1')return;w.dataset.bound=e.dataset.bound='1';let drag=null,lastPct=null,toPct=ev=>{let r=shell.getBoundingClientRect();return Utils.clamp(Math.round((ev.clientX-r.left)/Math.max(1,r.width)*100),0,100);};let start=(kind,ev)=>{drag=kind;lastPct=null;ev.preventDefault();ev.currentTarget.setPointerCapture?.(ev.pointerId);};wb.addEventListener('pointerdown',ev=>start('warm',ev));cb.addEventListener('pointerdown',ev=>start('cool',ev));let move=ev=>{if(!drag)return;ev.preventDefault();let pct=toPct(ev);if(pct===lastPct)return;lastPct=pct;if(drag==='warm'){w.value=Utils.clamp(pct,0,40);if(Number(e.value)-Number(w.value)<20)e.value=Number(w.value)+20;}else e.value=Utils.clamp(pct,Math.max(60,Number(w.value)+20),100);this.updatePhaseAllocationUI();};let stop=ev=>{if(!drag)return;drag=null;lastPct=null;ev.preventDefault();this.updatePhaseAllocationUI();let p=AppState.state.profiles[AppState.state.activeP],a=this.getPhaseAllocationFromUI();p.warmPct=a.warmPct;p.coolPct=a.coolPct;p.phasePctManual=true;if(p.globalPhaseEnabled){let g=this.ensureGlobalPhase(p);g.warmPct=a.warmPct;g.coolPct=a.coolPct;g.phasePctManual=true;}else{p.phaseMemory=p.phaseMemory||{};let m=p.phaseMemory[Number(p.lastProg)||0]||(p.phaseMemory[Number(p.lastProg)||0]={});m.warmPct=a.warmPct;m.coolPct=a.coolPct;m.phasePctManual=true;}this.saveData();}; /* v45: manual phase allocation survives meta selection */window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',stop,{passive:false});window.addEventListener('pointercancel',stop,{passive:false});}
     getPhaseRecommendation(profile=null){let p=profile||AppState.state.profiles[AppState.state.activeP]||{},hw=this.getProfileHardwareBounds(p.unit!=='imperial');return PhysioEngine.recommendPhaseTargets({...p,incStep:p.incStep||.5},hw);}
     refreshPhaseAutoUI(profile=null){let p=profile||AppState.state.profiles[AppState.state.activeP]||{},isMet=(document.querySelector('#segUnit .seg-btn.active')?.dataset.val||p.unit)!=='imperial',r=this.getPhaseRecommendation(p),spec={rmWarmInc:['warmInc',r.warmInc,1],rmWarmSpd:['warmSpd',isMet?r.warmSpd:r.warmSpd/1.609344,1],rmCoolInc:['coolInc',r.coolInc,1],rmCoolSpd:['coolSpd',isMet?r.coolSpd:r.coolSpd/1.609344,1]};Object.entries(spec).forEach(([id,[key,val,dec]])=>{let el=document.getElementById(id),manual=!!p.phaseManual?.[key]||el?.dataset.manual==='true';if(!el)return;el.dataset.manual=manual?'true':'false';if(!manual)el.value='';el.placeholder=`Auto · ${Number(val).toFixed(dec)}`;el.classList.toggle('phase-auto',!manual);});}
     getProfileHardwareBounds(isMet=true,resolveSwap=false){/* v42 Bug1: single reader for hw form fields. Bounds returned are always sane for clamping, but the form is only rewritten at save time (resolveSwap) — rewriting on every input would corrupt a min/max pair being edited in sequence. */let hw=AppState.state.hw||{},read=(id,fallback,factor=1)=>{let el=document.getElementById(id),v=parseFloat(el?.value);return Number.isFinite(v)?v*factor:fallback;},factor=isMet?1:1.609344,minSpd=Utils.clamp(read('hwMnS',Number(hw.minSpd)||.8,factor),0.1,60),maxSpd=Utils.clamp(read('hwMxS',Number(hw.maxSpd)||20,factor),0.1,60),minInc=Utils.clamp(read('hwMnI',Number(hw.minInc)||0),0,40),maxInc=Utils.clamp(read('hwMxI',Number(hw.maxInc)||15),0,40);let swapped=false;if(minSpd>maxSpd){[minSpd,maxSpd]=[maxSpd,minSpd];swapped=true;}if(minInc>maxInc){[minInc,maxInc]=[maxInc,minInc];swapped=true;}if(swapped&&resolveSwap){let setF=(id,v)=>{let el=document.getElementById(id);if(el)el.value=Number(v).toFixed(1).replace(/\.?0+$/,'');};setF('hwMnS',isMet?minSpd:minSpd/1.609344);setF('hwMxS',isMet?maxSpd:maxSpd/1.609344);setF('hwMnI',minInc);setF('hwMxI',maxInc);}return {minSpd,maxSpd,minInc,maxInc};}
@@ -6208,7 +6219,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     }
 
     validateRunnerForm() {
-        let name = document.getElementById('rmName').value.trim(); let isNew = document.querySelector('.runner-tag.add-new').classList.contains('active'); let isValid = true;
+        let name = document.getElementById('rmName').value.trim(); let isNew = document.querySelector('.runner-tag.add-new')?.classList.contains('active')||false; /* v45 fuzz: selector may not be rendered yet */ let isValid = true;
         if (!name) isValid = false;
         if (isNew && AppState.state.profiles[name]) { document.getElementById('nameInputWrap').classList.add('error'); document.getElementById('nameErrorMsg').classList.add('show'); isValid = false; } else { document.getElementById('nameInputWrap').classList.remove('error'); document.getElementById('nameErrorMsg').classList.remove('show'); }
         let profileCount = Object.keys(AppState.state.profiles).length; let btnDelete = document.getElementById('btnRmDelete'); if(btnDelete){btnDelete.disabled=profileCount<=1;if(profileCount<=1)this.setProfileDeleteReveal(false);}
@@ -6936,6 +6947,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
             warmSpd: Number(p.warmSpd), warmInc: Number(p.warmInc),
             coolSpd: Number(p.coolSpd), coolInc: Number(p.coolInc),
             warmPct: Number(p.warmPct), coolPct: Number(p.coolPct),
+            phasePctManual: !!p.phasePctManual,
             phaseManual: { ...(p.phaseManual || {}) }
         };
     }
@@ -6948,14 +6960,18 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         if(phase && typeof phase === 'object') {
             ['warmSpd','warmInc','coolSpd','coolInc','warmPct','coolPct'].forEach(k => { if(Number.isFinite(Number(phase[k]))) p[k] = Number(phase[k]); });
             p.phaseManual = { warmSpd:!!phase.phaseManual?.warmSpd, warmInc:!!phase.phaseManual?.warmInc, coolSpd:!!phase.phaseManual?.coolSpd, coolInc:!!phase.phaseManual?.coolInc };
+            p.phasePctManual = !!phase.phasePctManual;
         } else {
             p.phaseManual = { warmSpd:false, warmInc:false, coolSpd:false, coolInc:false };
-            /* v41 TENK segments already build up gradually and have no
-               cool-down segment; a personal phase would break the exact
-               10 km / flat promise. First selection defaults phase to 0;
-               a manually saved phaseMemory above always wins afterwards. */
-            if(PROG_META[pid]) { p.warmPct = 0; p.coolPct = 0; }
+            p.phasePctManual = false;
         }
+        /* v41 TENK / v45 RACE segments already build up gradually and
+           have no cool-down segment; a default personal phase would
+           break the card's suggested distance. Unless the runner
+           manually dragged the phase allocation for this programme
+           (phasePctManual), selection defaults warm/cool to 0.
+           globalPhase, when enabled, still wins in solveBlueprint. */
+        if(PROG_META[pid] && !p.phasePctManual) { p.warmPct = 0; p.coolPct = 0; }
     }
 
     /* v41: TENK target time/distance shown on the card, applied on
@@ -7129,6 +7145,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         this._rememberCurrentFuelSelection();
         let plan={...this.fmState}, p=AppState.state.profiles[AppState.state.activeP], isZh=p.lang==='zh';
         let scheduled=this.pendingFuelPrompt;
+        if(!scheduled && !plan.product){NotificationManager.showTactical(isZh?'請先選產品':'Choose a product first');return;} /* v45 fuzz: save with no product selected must not crash */
         let vData=VESSEL_DB.find(x=>x.id===plan.vesselId), wVol=Math.round((vData?vData.vol:150)*plan.mult);
         let finalType=plan.tab.toUpperCase(), finalBrand=plan.brand;
         let productObj=scheduled?.product || plan.product || {en:'',zh:''};
@@ -7403,7 +7420,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
 
     saveRunnerModal() {
         let name = document.getElementById('rmName').value.trim(); if(!name) return;
-        let isNew = document.querySelector('.runner-tag.add-new').classList.contains('active'); if (isNew && AppState.state.profiles[name]) return;
+        let isNew = document.querySelector('.runner-tag.add-new')?.classList.contains('active')||false; if (isNew && AppState.state.profiles[name]) return;
         let isMet = document.querySelector('#segUnit .seg-btn.active').dataset.val === 'metric'; let actP = AppState.state.profiles[AppState.state.activeP];
 
         const getV=(id,f,fallback=0)=>{let v=parseFloat(document.getElementById(id).value);return (Number.isFinite(v)?v:fallback)*f;}
@@ -7664,14 +7681,14 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     const validDate=h=>{const dt=new Date(Number(h.date)||h.date);return Number.isFinite(dt.getTime())?dt:null};
     const within=(h,range)=>{const dt=validDate(h);if(!dt)return range==='all';if(range==='week')return dt>=weekStart&&dt<=now;if(range==='month')return dt<=now&&dt.getFullYear()===now.getFullYear()&&dt.getMonth()===now.getMonth();if(range==='year')return dt<=now&&dt.getFullYear()===now.getFullYear();const roll={d7:7,d14:14,d30:30,d60:60}[range];if(roll)return dt>=new Date(now.getTime()-roll*86400000)&&dt<=now;return true}; /* rolling views */
     const fmtDuration=ms=>{let sec=Math.floor(Math.max(0,Number(ms)||0)/1000);const days=Math.floor(sec/86400);sec%=86400;const hours=Math.floor(sec/3600);sec%=3600;const mins=Math.floor(sec/60),secs=sec%60,parts=[];if(profile.lang==='en'){if(days)parts.push(`${days}d`);if(hours)parts.push(`${hours}h`);if(mins)parts.push(`${mins}m`);if(secs||!parts.length)parts.push(`${secs}s`);}else{if(days)parts.push(`${days}天`);if(hours)parts.push(`${hours}小時`);if(mins)parts.push(`${mins}分鐘`);if(secs||!parts.length)parts.push(`${secs}秒`);}return parts.join(' ');};
-    const fmtPace=(ms,km)=>{const dist=met?km:km/1.609344;if(!(dist>0)||!(ms>0))return'--:--';const sec=Math.round(ms/1000/dist);return`${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`};
-    const fmtGap=spd=>{const shown=met?spd:spd/1.609344;if(!(shown>0))return'--:--';const sec=Math.round(3600/shown);return`${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`};
+    const fmtPace=(ms,km)=>{const dist=met?km:km/1.609344;if(!(dist>0)||!(ms>0))return'—';const sec=Math.round(ms/1000/dist);return`${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`};
+    const fmtGap=spd=>{const shown=met?spd:spd/1.609344;if(!(shown>0))return'—';const sec=Math.round(3600/shown);return`${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`};
     const runPoints=h=>{if(Array.isArray(h.samples)&&h.samples.length)return h.samples.map(x=>({spd:+x.spd||0,inc:+x.inc||0,w:1}));if(Array.isArray(h.rawSplits)&&h.rawSplits.length)return h.rawSplits.map(x=>({spd:+x.spd||0,inc:+x.inc||0,w:Math.max(1,+x.secs||1)}));if(Array.isArray(h.matrix)&&h.matrix.length)return h.matrix.map(x=>({spd:+x.spd||0,inc:+x.inc||0,w:60}));return[]};
-    const card=`<section class="hist-activity-card" id="histActivityCard"><div class="hist-period-tabs" role="tablist"><button type="button" data-hist-range="week" class="active" aria-pressed="true">${tx.week}</button><button type="button" data-hist-range="month" aria-pressed="false">${tx.month}</button><button type="button" data-hist-range="year" aria-pressed="false">${tx.year}</button><button type="button" data-hist-range="all" aria-pressed="false">${tx.all}</button><button type="button" data-hist-range="d7" aria-pressed="false">${tx.d7}</button><button type="button" data-hist-range="d14" aria-pressed="false">${tx.d14}</button><button type="button" data-hist-range="d30" aria-pressed="false">${tx.d30}</button><button type="button" data-hist-range="d60" aria-pressed="false">${tx.d60}</button></div> <div class="hist-activity-grid"><div class="hist-metric"><strong id="histStatDistance">0.0</strong><span>${met?'KM':'MILES'}</span><small>${tx.distance}</small></div><div class="hist-metric"><strong id="histStatPace">--:--</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.pace}</small></div><div class="hist-metric hist-gap"><strong id="histStatMaxGap">--:-- (-.-%)</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.maxGap}</small></div><div class="hist-metric hist-gap"><strong id="histStatMinGap">--:-- (-.-%)</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.minGap}</small></div><div class="hist-metric hist-speed"><strong id="histStatMaxSpd">-.-</strong><span>${met?'KPH':'MPH'}</span><small>${tx.maxSpd}</small></div><div class="hist-metric hist-speed"><strong id="histStatAvgSpd">-.-</strong><span>${met?'KPH':'MPH'}</span><small>${tx.avgSpd}</small></div><div class="hist-metric hist-time"><strong id="histStatTime">${profile.lang==='en'?'0s':'0秒'}</strong><small>${tx.time}</small></div><div class="hist-metric"><strong id="histStatRuns">0</strong><small>${tx.runs}</small></div><div class="hist-metric hist-energy"><strong id="histStatCalories">0</strong><span>kcal</span><small>${tx.cal}</small></div><div class="hist-metric hist-fat"><strong id="histStatFat">0</strong><span>g</span><small>${tx.fat}</small></div></div></section>`;
+    const card=`<section class="hist-activity-card" id="histActivityCard"><div class="hist-period-tabs" role="tablist"><button type="button" data-hist-range="week" class="active" aria-pressed="true">${tx.week}</button><button type="button" data-hist-range="month" aria-pressed="false">${tx.month}</button><button type="button" data-hist-range="year" aria-pressed="false">${tx.year}</button><button type="button" data-hist-range="all" aria-pressed="false">${tx.all}</button><button type="button" data-hist-range="d7" aria-pressed="false">${tx.d7}</button><button type="button" data-hist-range="d14" aria-pressed="false">${tx.d14}</button><button type="button" data-hist-range="d30" aria-pressed="false">${tx.d30}</button><button type="button" data-hist-range="d60" aria-pressed="false">${tx.d60}</button></div> <div class="hist-activity-grid"><div class="hist-metric"><strong id="histStatDistance">0.0</strong><span>${met?'KM':'MILES'}</span><small>${tx.distance}</small></div><div class="hist-metric"><strong id="histStatPace">—</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.pace}</small></div><div class="hist-metric hist-gap"><strong id="histStatMaxGap">—</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.maxGap}</small></div><div class="hist-metric hist-gap"><strong id="histStatMinGap">—</strong><span>${met?'/KM':'/MILE'}</span><small>${tx.minGap}</small></div><div class="hist-metric hist-speed"><strong id="histStatMaxSpd">—</strong><span>${met?'KPH':'MPH'}</span><small>${tx.maxSpd}</small></div><div class="hist-metric hist-speed"><strong id="histStatAvgSpd">—</strong><span>${met?'KPH':'MPH'}</span><small>${tx.avgSpd}</small></div><div class="hist-metric hist-time"><strong id="histStatTime">${profile.lang==='en'?'0s':'0秒'}</strong><small>${tx.time}</small></div><div class="hist-metric"><strong id="histStatRuns">0</strong><small>${tx.runs}</small></div><div class="hist-metric hist-energy"><strong id="histStatCalories">0</strong><span>kcal</span><small>${tx.cal}</small></div><div class="hist-metric hist-fat"><strong id="histStatFat">0</strong><span>g</span><small>${tx.fat}</small></div></div></section>`;
     hc.innerHTML=card;
     if(!rows.length)hc.insertAdjacentHTML('beforeend',`<div class="empty-state">${d.hist_empty}</div>`);
     else rows.forEach((h,i)=>{const sp=met?(+h.avgSpdKm||0):(+h.avgSpdKm||0)/1.609344,di=met?(+h.distKm||0):(+h.distKm||0)/1.609344,hasDetail=!!(h.matrix&&h.matrix.length);hc.insertAdjacentHTML('beforeend',`<div class="hist-item" data-hist-key="${h.date}|${h.ms}" data-idx="${i}" data-hist-runner-enc="${encodeURIComponent(target)}" ${hasDetail?`data-action="open-hist-detail"`:''} style="${hasDetail?'':'opacity:.7;cursor:default'}"><div class="h-date">${window.RunProV8?window.RunProV8.formatHistDate(h.date):new Date(h.date).toLocaleString(profile.lang==='zh'?'zh-TW':'en-US')}</div><div class="h-row"><span>${Utils.fmtTime(h.ms)} / ${di.toFixed(2)} ${met?'km':'mi'} (${sp.toFixed(1)} ${met?'kph':'mph'})</span><span>${Math.round((+h.fCal||0)+(+h.cCal||0))} kcal</span></div></div>`)});
-    const render=range=>{const filtered=rows.filter(h=>within(h,range));let km=0,ms=0,kcal=0,fatCal=0,maxGap=0,minGap=Infinity,maxGapInc=null,minGapInc=null,maxSpd=0,gapWeighted=0,gapWeight=0,incWeighted=0,incWeight=0;filtered.forEach(h=>{km+=+h.distKm||0;ms+=+h.ms||0;fatCal+=+h.fCal||0;kcal+=(+h.fCal||0)+(+h.cCal||0);const pts=runPoints(h);if(pts.length)pts.forEach(x=>{if(x.spd>0){maxSpd=Math.max(maxSpd,Number(x.spd)||0);const gap=Utils.calcGAP(x.spd,x.inc),w=Math.max(0,Number(x.w)||0);if(Number.isFinite(gap)&&gap>0){if(gap>maxGap){maxGap=gap;maxGapInc=Number(x.inc)||0}if(gap<minGap){minGap=gap;minGapInc=Number(x.inc)||0}gapWeighted+=gap*w;gapWeight+=w;incWeighted+=(Number(x.inc)||0)*w;incWeight+=w}}})});const gapSuffix=inc=>inc===null?' (-.-%)':` (${inc.toFixed(1)}%)`;document.getElementById('histStatDistance').textContent=(met?km:km/1.609344).toFixed(1);document.getElementById('histStatPace').textContent=fmtPace(ms,km);document.getElementById('histStatMaxGap').textContent=(maxGap>0?fmtGap(maxGap):'--:--')+gapSuffix(maxGapInc);const avgGap=gapWeight>0?gapWeighted/gapWeight:0,avgGapInc=incWeight>0?incWeighted/incWeight:null;document.getElementById('histStatMinGap').textContent=(avgGap>0?fmtGap(avgGap):'--:--')+gapSuffix(avgGapInc);const speedConv=met?1:1/1.609344,avgSpd=ms>0?km/(ms/3600000):0;document.getElementById('histStatMaxSpd').textContent=maxSpd>0?(maxSpd*speedConv).toFixed(1):'-.-';document.getElementById('histStatAvgSpd').textContent=avgSpd>0?(avgSpd*speedConv).toFixed(1):'-.-';document.getElementById('histStatTime').textContent=fmtDuration(ms);document.getElementById('histStatRuns').textContent=String(filtered.length);document.getElementById('histStatCalories').textContent=Math.round(kcal).toLocaleString(profile.lang==='zh'?'zh-TW':'en-US');document.getElementById('histStatFat').textContent=Math.round(fatCal/9).toLocaleString(profile.lang==='zh'?'zh-TW':'en-US')};
+    const render=range=>{const filtered=rows.filter(h=>within(h,range));let km=0,ms=0,kcal=0,fatCal=0,maxGap=0,minGap=Infinity,maxGapInc=null,minGapInc=null,maxSpd=0,gapWeighted=0,gapWeight=0,incWeighted=0,incWeight=0;filtered.forEach(h=>{km+=+h.distKm||0;ms+=+h.ms||0;fatCal+=+h.fCal||0;kcal+=(+h.fCal||0)+(+h.cCal||0);const pts=runPoints(h);if(pts.length)pts.forEach(x=>{if(x.spd>0){maxSpd=Math.max(maxSpd,Number(x.spd)||0);const gap=Utils.calcGAP(x.spd,x.inc),w=Math.max(0,Number(x.w)||0);if(Number.isFinite(gap)&&gap>0){if(gap>maxGap){maxGap=gap;maxGapInc=Number(x.inc)||0}if(gap<minGap){minGap=gap;minGapInc=Number(x.inc)||0}gapWeighted+=gap*w;gapWeight+=w;incWeighted+=(Number(x.inc)||0)*w;incWeight+=w}}})});const gapSuffix=inc=>inc===null?'':` (${inc.toFixed(1)}%)`;document.getElementById('histStatDistance').textContent=(met?km:km/1.609344).toFixed(1);document.getElementById('histStatPace').textContent=fmtPace(ms,km);document.getElementById('histStatMaxGap').textContent=(maxGap>0?fmtGap(maxGap):'—')+gapSuffix(maxGapInc);const avgGap=gapWeight>0?gapWeighted/gapWeight:0,avgGapInc=incWeight>0?incWeighted/incWeight:null;document.getElementById('histStatMinGap').textContent=(avgGap>0?fmtGap(avgGap):'—')+gapSuffix(avgGapInc);const speedConv=met?1:1/1.609344,avgSpd=ms>0?km/(ms/3600000):0;document.getElementById('histStatMaxSpd').textContent=maxSpd>0?(maxSpd*speedConv).toFixed(1):'—';document.getElementById('histStatAvgSpd').textContent=avgSpd>0?(avgSpd*speedConv).toFixed(1):'—';document.getElementById('histStatTime').textContent=fmtDuration(ms);document.getElementById('histStatRuns').textContent=String(filtered.length);document.getElementById('histStatCalories').textContent=Math.round(kcal).toLocaleString(profile.lang==='zh'?'zh-TW':'en-US');document.getElementById('histStatFat').textContent=Math.round(fatCal/9).toLocaleString(profile.lang==='zh'?'zh-TW':'en-US')};
     if(hc._historyRangeHandler)hc.removeEventListener('click',hc._historyRangeHandler);hc._historyRangeHandler=event=>{const btn=event.target.closest('[data-hist-range]');if(!btn||!hc.contains(btn))return;hc.querySelectorAll('[data-hist-range]').forEach(x=>{x.classList.toggle('active',x===btn);x.setAttribute('aria-pressed',x===btn?'true':'false')});render(btn.dataset.histRange)};hc.addEventListener('click',hc._historyRangeHandler);
     render('week');
   };
@@ -7876,7 +7893,7 @@ const RPM_CREDITS=[
 "alex-morgan • Pixabay Content License","Audiogreen • Pixabay Content License","Ivan Selivanov (Audioknap) • Pixabay Content License","echoes_of_lumen • Pixabay Content License","Exventry • Pixabay Content License","conner • Pixabay Content License","Mixkit Stock Music Free License","Mixkit Stock Music Free License","Mixkit Stock Music Free License","Mixkit Stock Music Free License","Mixkit Stock Music Free License","Mixkit Stock Music Free License","Mixkit Stock Music Free License","Mixkit Stock Music Free License","Mixkit Stock Music Free License","Mixkit Stock Music Free License","Mixkit Stock Music Free License","Mixkit Stock Music Free License",
 'FM live stream','FM live stream','FM live stream','FM live stream','FM live stream','FM live stream','FM live stream','FM live stream'
 ];
-let cur=-1,playing=false,muted=false,repeatOne=false,lastVol=.8,timer=null,resumeVisible=false,resumeRun=false,preflightPinned=false,lastProfile='',hls=null,hlsPromise=null,sourceToken=0,playIntent=false,hiddenAt=0,loadTimer=null,mediaFailed=false,lastSwitchAt=0,streamWaiting=false,streamStableTimer=null,streamRetryTimer=null,streamStartedAt=0,internalMediaReset=false,manualStreamStop=false,streamStatus="idle",failureTimer=null;
+let cur=-1,playing=false,muted=false,repeatOne=false,lastVol=.8,timer=null,resumeVisible=false,resumeRun=false,preflightPinned=false,lastProfile='',hls=null,hlsPromise=null,sourceToken=0,playIntent=false,hiddenAt=0,loadTimer=null,mediaFailed=false,lastSwitchAt=0,streamWaiting=false,streamStableTimer=null,streamRetryTimer=null,streamStartedAt=0,internalMediaReset=false,manualStreamStop=false,streamStatus="idle",failureTimer=null,streamRetryCount=0,streamWaitingSince=0; /* v45 stream zero-disturbance */
 const host=document.getElementById('runMusicHost'),panel=document.getElementById('runMusicPanel'),nativeAudio=document.getElementById('rpmAudio'),gainAudio=new Audio(),icon=document.getElementById('rpmPlayIcon'),track=document.getElementById('rpmTrack'),muteIcon=document.getElementById('rpmMuteIcon'),modeBtn=document.getElementById('rpmMode'),modeIcon=document.getElementById('rpmModeIcon'),vol=document.getElementById('rpmVol');if(!host)return;let audio=nativeAudio;gainAudio.preload='none';gainAudio.playsInline=true;
 
 let creditRevealTimer=null;
@@ -7916,22 +7933,23 @@ function saveBag(d){try{localStorage.setItem(key(),JSON.stringify(seal(d)))}catc
 function rememberMode(){let d=loadBag();d.repeatOne=repeatOne;d.fixedTrack=repeatOne&&cur>=0?trackId(RPM_TRACKS[cur]):'';saveBag(d)}
 function restoreMode(){let d=loadBag();repeatOne=!!d.repeatOne;if(repeatOne&&d.fixedTrack){let i=RPM_TRACKS.findIndex(x=>trackId(x)===d.fixedTrack);if(i>=0)cur=i}}
 function nextIndex(){let d=loadBag();if(!d.bag.length){d.bag=shuffle(RPM_TRACKS.map(trackId),d);if(d.bag.length>1&&d.bag[0]===d.last)[d.bag[0],d.bag[1]]=[d.bag[1],d.bag[0]]}let id=d.bag.shift();d.last=id;saveBag(d);let i=RPM_TRACKS.findIndex(x=>trackId(x)===id);return i>=0?i:0}
-function syncProfile(){let p=profile();if(p===lastProfile)return;lastProfile=p;cur=-1;audio.pause();audio.removeAttribute('src');audio.load();playing=false;icon.innerHTML=PLAY;trackTitle.textContent='';trackCredit.textContent='';track.classList.remove('rpm-credit-ready')}
+function syncProfile(){let p=profile();if(p===lastProfile)return;const firstSync=!lastProfile;lastProfile=p;if(firstSync)return; /* v45: first sync must not reset a restored radio/track */if(playIntent&&cur>=0&&isStream(RPM_TRACKS[cur]))return; /* v45: on-air radio survives runner switch */cur=-1;audio.pause();audio.removeAttribute('src');audio.load();playing=false;icon.innerHTML=PLAY;trackTitle.textContent='';trackCredit.textContent='';track.classList.remove('rpm-credit-ready')}
 audio.volume=.8;
 function isPreflight(){try{return AppState.state.runStatus==='PRE_FLIGHT'}catch(e){return preflightPinned}}
 function hide(force=false){if(isPreflight())return;if(preflightPinned&&!force)return;clearTimeout(timer);timer=null;host.classList.remove('music-open');panel.setAttribute('aria-hidden','true')}
 function reset(){if(preflightPinned)return;clearTimeout(timer);if(cur>=0&&isStream(RPM_TRACKS[cur])&&streamWaiting)return;timer=setTimeout(()=>hide(false),5000)}
-function show(pinned=false){syncProfile();if(typeof AppState!=='undefined'&&AppState.state.runStatus==='STOPPED')return;if(pinned){preflightPinned=true;clearTimeout(timer)}host.classList.add('music-open');panel.setAttribute('aria-hidden','false');prepareTrackText();if(!preflightPinned)reset()}
+function show(pinned=false){syncProfile();if(typeof AppState!=='undefined'&&AppState.state.runStatus==='STOPPED'&&!(playIntent&&cur>=0&&isStream(RPM_TRACKS[cur])))return; /* v45: on-air radio panel stays reachable after the run */if(pinned){preflightPinned=true;clearTimeout(timer)}host.classList.add('music-open');panel.setAttribute('aria-hidden','false');prepareTrackText();if(!preflightPinned)reset()}
 function destroyHls(){if(hls){try{hls.destroy()}catch(e){}hls=null}}
 function ensureHls(){if(window.Hls)return Promise.resolve(window.Hls);if(hlsPromise)return hlsPromise;hlsPromise=new Promise((resolve,reject)=>{let s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/hls.js@latest';s.async=true;s.onload=()=>resolve(window.Hls);s.onerror=()=>reject(new Error('HLS loader failed'));document.head.appendChild(s)}).catch(e=>{hlsPromise=null;throw e});return hlsPromise}
 function clearStreamTimers(){clearTimeout(streamStableTimer);clearTimeout(streamRetryTimer);streamStableTimer=null;streamRetryTimer=null}
 function setStreamStatus(status,item=cur>=0?RPM_TRACKS[cur]:null){streamStatus=status;if(item&&isStream(item)){show(preflightPinned);prepareTrackText(true)}}
-function failAndAdvance(token,item,reason){if(token!==sourceToken||manualStreamStop)return;clearTimeout(loadTimer);clearTimeout(failureTimer);mediaFailed=true;streamWaiting=false;playing=false;icon.innerHTML=PLAY;setStreamStatus('failed',item);console.warn('Stream connection failed',item?.t,reason||'unknown');failureTimer=setTimeout(()=>{if(token===sourceToken&&!manualStreamStop&&streamStatus==='failed')next()},500)}
-function onSourceReady(token,item){if(token!==sourceToken||!playIntent)return false;try{recoverFails=0;recoverBackoffUntil=0;}catch(e){} /* v40 */clearTimeout(loadTimer);clearTimeout(streamStableTimer);mediaFailed=false;streamWaiting=false;playing=true;streamStartedAt=Date.now();setStreamStatus('playing',item);icon.innerHTML=PAUSE;applyMusicVolume();reset();return true}
+function failAndAdvance(token,item,reason){if(token!==sourceToken||manualStreamStop)return;clearTimeout(loadTimer);clearTimeout(failureTimer);if(item&&isStream(item)&&playIntent&&streamRetryCount<3){streamRetryCount++;streamWaiting=true;playing=true;icon.innerHTML=PAUSE;setStreamStatus('connecting',item);console.warn('Stream retry same source',item.t,streamRetryCount,reason||'unknown');failureTimer=setTimeout(()=>{if(token===sourceToken&&playIntent&&!manualStreamStop)setTrackSource(item,true).catch(()=>{})},1500*Math.pow(2,streamRetryCount-1));return} /* v45: retry the same radio first, never jump away on a transient error */mediaFailed=true;streamWaiting=false;streamWaitingSince=0;playing=false;icon.innerHTML=PLAY;setStreamStatus('failed',item);console.warn('Stream connection failed',item?.t,reason||'unknown');failureTimer=setTimeout(()=>{if(token===sourceToken&&streamStatus==='failed')next()},500)}
+function onSourceReady(token,item){if(token!==sourceToken||!playIntent)return false;try{recoverFails=0;recoverBackoffUntil=0;}catch(e){} /* v40 */clearTimeout(loadTimer);clearStreamTimers();streamRetryCount=0;streamWaitingSince=0; /* v45: recovered stream cancels pending reconnect */mediaFailed=false;streamWaiting=false;playing=true;streamStartedAt=Date.now();setStreamStatus('playing',item);icon.innerHTML=PAUSE;applyMusicVolume();reset();return true}
 function confirmStreamStable(token,item){if(token!==sourceToken||!playIntent||!isStream(item))return;clearTimeout(streamStableTimer);streamStableTimer=setTimeout(()=>{if(token!==sourceToken||!playIntent||audio.paused||audio.readyState<2)return;onSourceReady(token,item)},1800)}
-function markStreamBuffering(){if(cur<0||!isStream(RPM_TRACKS[cur])||!playIntent)return;clearTimeout(timer);timer=null;clearTimeout(streamStableTimer);streamWaiting=true;playing=true;icon.innerHTML=PAUSE;show(false)}
-function scheduleStreamRecovery(){if(cur<0||!isStream(RPM_TRACKS[cur])||!playIntent)return;markStreamBuffering();clearTimeout(streamRetryTimer);const token=sourceToken;streamRetryTimer=setTimeout(()=>{if(token===sourceToken&&playIntent&&streamWaiting)setTrackSource(RPM_TRACKS[cur],true).catch(()=>{})},6500)}
+function markStreamBuffering(){if(cur<0||!isStream(RPM_TRACKS[cur])||!playIntent)return;clearTimeout(timer);timer=null;clearTimeout(streamStableTimer);if(!streamWaitingSince)streamWaitingSince=Date.now();streamWaiting=true;playing=true;icon.innerHTML=PAUSE;show(false)}
+function scheduleStreamRecovery(){if(cur<0||!isStream(RPM_TRACKS[cur])||!playIntent)return;markStreamBuffering();if(streamRetryTimer)return;const token=sourceToken;streamRetryTimer=setTimeout(()=>{streamRetryTimer=null;if(token!==sourceToken||manualStreamStop||!playIntent||cur<0)return;if(!audio.paused&&audio.readyState>=2){streamWaiting=false;streamWaitingSince=0;setStreamStatus('playing',RPM_TRACKS[cur]);return} /* v45: buffering recovered by itself -- do not reload an on-air radio */try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>{})}catch(e){}streamRetryTimer=setTimeout(()=>{streamRetryTimer=null;if(token!==sourceToken||manualStreamStop||!playIntent||cur<0)return;if(!audio.paused&&audio.readyState>=2){streamWaiting=false;streamWaitingSince=0;setStreamStatus('playing',RPM_TRACKS[cur]);return}setTrackSource(RPM_TRACKS[cur],true).catch(()=>{})},2500)},6500)} /* v45: true stall only, play() before any reload */
 async function setTrackSource(item,autoplay=false){
+ if(item&&isStream(item)&&playIntent&&!manualStreamStop&&audio.src&&audio.src===item.u){if(autoplay&&audio.paused){try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>{})}catch(e){}}return true} /* v45: same on-air radio is never reloaded */
  const wanted=(isIOSWebKit&&!isStream(item))?gainAudio:nativeAudio;if(audio!==wanted){try{audio.pause();audio.removeAttribute('src');audio.load()}catch(e){}audio=wanted}
  const token=++sourceToken;clearTimeout(loadTimer);clearTimeout(failureTimer);clearStreamTimers();destroyHls();mediaFailed=false;manualStreamStop=false;playIntent=!!autoplay;streamWaiting=isStream(item);playing=false;icon.innerHTML=autoplay?PAUSE:PLAY;
  internalMediaReset=true;
@@ -7951,21 +7969,21 @@ async function setTrackSource(item,autoplay=false){
   }catch(e){failed(e);return false}
  }
  /* Match fm.html: assign source, then use canplay/error. Do not add a connection timeout. */
- audio.crossOrigin='anonymous';
+ if(isStream(item)){try{audio.removeAttribute('crossorigin')}catch(e){}}else audio.crossOrigin='anonymous'; /* v45: radio HLS must not be CORS-gated */
  audio.oncanplay=()=>{audio.oncanplay=null;ready()};
  audio.onerror=()=>{audio.oncanplay=null;audio.onerror=null;failed(audio.error?.code||'media error')};
  audio.src=item.u;
  if(!isStream(item)){audio.preload='auto';if(autoplay)begin()}
  return true;
 }
-function primePausedTrack(){syncProfile();if(cur<0)cur=nextIndex();playIntent=false;setTrackSource(RPM_TRACKS[cur],false).catch(()=>{});playing=false;icon.innerHTML=PLAY;prepareTrackText()}
-function play(i){syncProfile();try{if(window.__runproAudioSession)__runproAudioSession.setMusic(true,'music-play');}catch(e){}cur=i;lastSwitchAt=Date.now();playIntent=true;trackTitle.textContent=displayTitle(RPM_TRACKS[i]);trackCredit.textContent=RPM_CREDITS[i]||'';prepareTrackText();setTrackSource(RPM_TRACKS[i],true).catch(()=>{})}
-function toggle(){syncProfile();const item=cur>=0?RPM_TRACKS[cur]:null;if(playIntent||playing||!audio.paused){playIntent=false;manualStreamStop=!!(item&&isStream(item));clearStreamTimers();destroyHls();internalMediaReset=true;try{audio.pause();if(manualStreamStop){audio.removeAttribute('src');audio.load()}}catch(e){}setTimeout(()=>internalMediaReset=false,250);streamWaiting=false;playing=false;icon.innerHTML=PLAY;reset()}else if(cur>=0){playIntent=true;manualStreamStop=false;setTrackSource(RPM_TRACKS[cur],true).catch(()=>{})}else play(nextIndex())}
+function primePausedTrack(){syncProfile();if(cur<0)cur=nextIndex();const item=RPM_TRACKS[cur];if(playIntent||playing){prepareTrackText();return} /* v45: entering PRE_FLIGHT must not kill an on-air radio */if(item&&audio.src&&audio.src===item.u&&audio.readyState>0){playing=false;icon.innerHTML=PLAY;prepareTrackText();return}playIntent=false;setTrackSource(item,false).catch(()=>{});playing=false;icon.innerHTML=PLAY;prepareTrackText()}
+function play(i){streamRetryCount=0;syncProfile();try{if(window.__runproAudioSession)__runproAudioSession.setMusic(true,'music-play');}catch(e){}cur=i;lastSwitchAt=Date.now();playIntent=true;trackTitle.textContent=displayTitle(RPM_TRACKS[i]);trackCredit.textContent=RPM_CREDITS[i]||'';prepareTrackText();setTrackSource(RPM_TRACKS[i],true).catch(()=>{})}
+function toggle(){syncProfile();const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&playIntent&&audio.paused&&audio.src){try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleStreamRecovery())}catch(e){scheduleStreamRecovery()}icon.innerHTML=PAUSE;return} /* v45: system-paused radio resumes, tap does not kill it */if(playIntent||playing||!audio.paused){playIntent=false;manualStreamStop=!!(item&&isStream(item));clearStreamTimers();destroyHls();internalMediaReset=true;try{audio.pause();if(manualStreamStop){audio.removeAttribute('src');audio.load()}}catch(e){}setTimeout(()=>internalMediaReset=false,250);streamWaiting=false;playing=false;icon.innerHTML=PLAY;reset()}else if(cur>=0){playIntent=true;manualStreamStop=false;setTrackSource(RPM_TRACKS[cur],true).catch(()=>{})}else play(nextIndex())}
 function next(){const b=document.getElementById('rpmNext');b?.blur();b?.classList.remove('rpm-pressed');play(nextIndex())}
 function syncModeUI(){modeBtn.classList.toggle('mode-repeat',repeatOne);modeBtn.setAttribute('aria-pressed',repeatOne?'true':'false');modeBtn.setAttribute('aria-label',repeatOne?'Repeat current track; press for shuffle':'Shuffle; press to repeat current track');modeIcon.innerHTML=repeatOne?'<path d="M7 6h9.17l-1.59-1.59L16 3l4 4-4 4-1.42-1.41L16.17 8H7a3 3 0 0 0-3 3v1H2v-1a5 5 0 0 1 5-5zm10 12H7.83l1.59 1.59L8 21l-4-4 4-4 1.42 1.41L7.83 16H17a3 3 0 0 0 3-3v-1h2v1a5 5 0 0 1-5 5z"/>':'<path d="M16.5 3H21v4.5l-1.75-1.75-3.7 3.7-1.4-1.4 3.7-3.7L16.5 3zM3 6h3.2c2.25 0 3.5 1.05 4.75 2.7l4.1 5.4c.85 1.12 1.7 1.9 3.15 1.9H19v-2.5l3 3.5-3 3.5V18h-.8c-2.25 0-3.5-1.05-4.75-2.7l-4.1-5.4C8.5 8.78 7.65 8 6.2 8H3V6zm0 10h3.2c1.1 0 1.82-.45 2.5-1.18l1.25 1.65C8.92 17.48 7.78 18 6.2 18H3v-2z"/>';}
 function toggleMode(){repeatOne=!repeatOne;rememberMode();syncModeUI()}
-function pauseSmart(kind){if(playIntent||playing||!audio.paused){const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&kind!=='manual'){playIntent=true;playing=true;icon.innerHTML=PAUSE;return}if(kind==='visibility'){resumeVisible=playIntent||playing;hiddenAt=Date.now()}if(kind==='run')resumeRun=playIntent||playing;audio.pause();clearStreamTimers();streamWaiting=false;playing=false;if(kind==='manual')playIntent=false;icon.innerHTML=PLAY;reset()}}
-function resumeSmart(kind){if(typeof AppState==='undefined'||AppState.state.runStatus!=='RUNNING'||cur<0)return;if((kind==='visibility'&&!resumeVisible)||(kind==='run'&&!resumeRun))return;playIntent=true;setTrackSource(RPM_TRACKS[cur],true).then(()=>{resumeVisible=false;resumeRun=false;hiddenAt=0}).catch(()=>{})}
+function pauseSmart(kind){if(playIntent||playing||!audio.paused){const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&kind!=='manual'){playIntent=true;playing=true;resumeRun=false;resumeVisible=false;icon.innerHTML=PAUSE;return} /* v45: no stale resume flag reloads the radio later */if(kind==='visibility'){resumeVisible=playIntent||playing;hiddenAt=Date.now()}if(kind==='run')resumeRun=playIntent||playing;audio.pause();clearStreamTimers();streamWaiting=false;playing=false;if(kind==='manual')playIntent=false;icon.innerHTML=PLAY;reset()}}
+function resumeSmart(kind){if(typeof AppState==='undefined'||AppState.state.runStatus!=='RUNNING'||cur<0)return;if((kind==='visibility'&&!resumeVisible)||(kind==='run'&&!resumeRun))return;playIntent=true;const item=RPM_TRACKS[cur];resumeVisible=false;resumeRun=false;hiddenAt=0;if(item&&audio.src&&audio.src===item.u){if(audio.paused){try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleStreamRecovery())}catch(e){scheduleStreamRecovery()}}return} /* v45: resume existing source, never reload */setTrackSource(item,true).catch(()=>{})}
 host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;if(host.classList.contains('music-open')){if(!isPreflight())hide(true)}else show(false)});host.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(host.classList.contains('music-open')){if(!isPreflight())hide(true)}else show(false)}});
 ['pointerdown','pointermove','touchstart','touchmove','input','change'].forEach(x=>panel.addEventListener(x,e=>{if(e.target.closest('button,input'))reset()},{passive:true}));panel.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('#rpmTrack')){if(!isPreflight())hide(true);return}if(e.target.closest('button,input')||e.target.closest('#rpmTransport,#rpmVolume')){reset();return}if(e.target===panel&&!isPreflight())hide(true)});restoreMode();modeBtn.onclick=toggleMode;document.getElementById('rpmPlay').onclick=toggle;document.getElementById('rpmNext').onclick=e=>{const b=e.currentTarget;if(b)b.blur();requestAnimationFrame(()=>{if(b)b.blur()});next()}; /* v44: currentTarget is null inside rAF */syncModeUI();
 /* v21 stable native playback path.
@@ -7991,17 +8009,20 @@ host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;i
     if(musicCtx&&(musicCtx.state==='suspended'||musicCtx.state==='interrupted'))musicCtx.resume().catch(()=>{});
     applyMusicVolume();
     if(!playIntent||cur<0||audio.ended)return;
-    if(!audio.paused){recoverFails=0;return;}
+    if(!audio.paused){recoverFails=0;if(cur>=0&&isStream(RPM_TRACKS[cur])){clearTimeout(streamRetryTimer);streamRetryTimer=null;streamWaiting=false;streamWaitingSince=0;}return;} /* v45 */
     if(Date.now()<recoverBackoffUntil)return;
     const item=RPM_TRACKS[cur];
     /* v40: TTS interruption can pause the element AND drop a live
        stream to readyState<2 / streamWaiting; v39 recover then did
        nothing forever (radio never came back). Reconnect the stream
        source with backoff instead of giving up. */
-    if(item&&isStream(item)&&(streamWaiting||audio.readyState<2)){
+    if(item&&isStream(item)){
+      /* v45: paused radio -- play() the existing source first; only a
+         sustained stall (scheduleStreamRecovery recheck) may reload. */
       recoverFails++;
       recoverBackoffUntil=Date.now()+Math.min(15000,1500*Math.pow(2,Math.min(3,recoverFails-1)));
-      try{setTrackSource(item,true).catch(()=>{});}catch(e){}
+      try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleStreamRecovery());}catch(e){scheduleStreamRecovery();}
+      if(streamWaiting||audio.readyState<2)scheduleStreamRecovery();
       return;
     }
     if(audio.readyState>=2||audio.currentTime>0||(item&&!isStream(item))){
@@ -8026,14 +8047,14 @@ host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;i
     e.stopPropagation();ensureMusicGraph();setMaxMusicVolume(Number(vol.value)/100);
   },{passive:true}));
   function bindMusicMediaEvents(el){
-  el.onended=()=>{if(el!==audio)return;if(repeatOne&&cur>=0)setTrackSource(RPM_TRACKS[cur],true).catch(()=>{});else next()};
+  el.onended=()=>{if(el!==audio)return;if(cur>=0&&isStream(RPM_TRACKS[cur])&&playIntent){scheduleStreamRecovery();return} /* v45: live radio never advances on ended */if(repeatOne&&cur>=0)setTrackSource(RPM_TRACKS[cur],true).catch(()=>{});else next()};
   el.addEventListener('volumechange',()=>{if(el!==audio)return;
     if(applyingVolume)return;
     if(audio.muted){isMusicMuted=true}
     else if(!isIOSWebKit&&duckFactor===1&&audio.volume>0){maxMusicVolume=clampVolume(audio.volume);lastVol=maxMusicVolume;isMusicMuted=false}
     syncVolumeUI();
   });
-  el.addEventListener('error',()=>{if(el!==audio)return;if(!sourceToken||internalMediaReset||typeof audio.onerror==='function')return;const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&playIntent)failAndAdvance(sourceToken,item,audio.error?.code||'media error')});
+  el.addEventListener('error',()=>{if(el!==audio||hls)return; /* v45: hls.js owns fatal errors; element error is not a radio failure */if(!sourceToken||internalMediaReset||typeof audio.onerror==='function')return;const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&playIntent)failAndAdvance(sourceToken,item,audio.error?.code||'media error')});
   el.addEventListener('waiting',()=>{if(el!==audio)return;if(cur>=0&&isStream(RPM_TRACKS[cur])&&playIntent){streamWaiting=true;playing=true;icon.innerHTML=PAUSE;setStreamStatus('connecting',RPM_TRACKS[cur]);scheduleStreamRecovery();}}); /* v40 wire dead recovery */
   el.addEventListener('stalled',()=>{if(el!==audio)return;if(cur>=0&&isStream(RPM_TRACKS[cur])&&playIntent){streamWaiting=true;playing=true;icon.innerHTML=PAUSE;scheduleStreamRecovery();}}); /* v40 */
   el.addEventListener('pause',()=>{if(el!==audio)return;if(audio.ended||internalMediaReset)return;if(!playIntent){playing=false;icon.innerHTML=PLAY}else if(window.__runproV29NoteMusicPaused){window.__runproV29NoteMusicPaused();}}); /* v29 notify authority */
@@ -8058,7 +8079,7 @@ function bindRunState(){
 }
 bindRunState();
 if(!stateBound){let attempts=0,t=setInterval(()=>{attempts++;if(bindRunState()||attempts>100)clearInterval(t)},50)}
-window.RunProMusic={enterPreflight:()=>{preflightPinned=true;clearTimeout(timer);host.classList.add('music-open');panel.setAttribute('aria-hidden','false');primePausedTrack();prepareTrackText(true)},show:()=>show(false),hide:()=>hide(true),play:()=>{if(!playing)toggle()},pause:()=>pauseSmart('manual'),next,setRepeat:v=>{repeatOne=!!v;rememberMode();syncModeUI()},setDuck:setMusicDuck,recover:recoverMusicAudio,getAudioState:()=>({playIntent,playing,paused:audio.paused,ended:audio.ended,ctxState:musicCtx?musicCtx.state:null,duckFactor,volume:maxMusicVolume,readyState:audio.readyState,streamWaiting,isStream:cur>=0&&isStream(RPM_TRACKS[cur])}) /* v40 diag truth */,setMaxVolume:setMaxMusicVolume,getMaxVolume:()=>maxMusicVolume,getState:()=>({cur,trackUrl:cur>=0?trackId(RPM_TRACKS[cur]):'',repeatOne,volume:maxMusicVolume,muted:isMusicMuted,playIntent,resumeVisible,resumeRun}),restoreState:s=>{if(!s||typeof s!=='object')return;let idx=Number.isInteger(s.cur)?s.cur:-1;if(s.trackUrl){const found=RPM_TRACKS.findIndex(x=>trackId(x)===s.trackUrl);if(found>=0)idx=found}if(idx>=0&&idx<RPM_TRACKS.length){cur=idx;primePausedTrack()}repeatOne=!!s.repeatOne;playIntent=!!s.playIntent;resumeVisible=!!s.resumeVisible;resumeRun=!!s.resumeRun;rememberMode();syncModeUI();if(Number.isFinite(+s.volume))setMaxMusicVolume(+s.volume)}};})();</script>
+window.RunProMusic={enterPreflight:()=>{preflightPinned=true;clearTimeout(timer);host.classList.add('music-open');panel.setAttribute('aria-hidden','false');primePausedTrack();prepareTrackText(true)},show:()=>show(false),hide:()=>hide(true),play:()=>{if(!playing)toggle()},pause:()=>pauseSmart('manual'),next,setRepeat:v=>{repeatOne=!!v;rememberMode();syncModeUI()},setDuck:setMusicDuck,recover:recoverMusicAudio,getAudioState:()=>({playIntent,playing,paused:audio.paused,ended:audio.ended,ctxState:musicCtx?musicCtx.state:null,duckFactor,volume:maxMusicVolume,readyState:audio.readyState,streamWaiting,streamRetryCount,isStream:cur>=0&&isStream(RPM_TRACKS[cur])}) /* v40 diag truth */,setMaxVolume:setMaxMusicVolume,getMaxVolume:()=>maxMusicVolume,getState:()=>({cur,trackUrl:cur>=0?trackId(RPM_TRACKS[cur]):'',repeatOne,volume:maxMusicVolume,muted:isMusicMuted,playIntent,resumeVisible,resumeRun}),restoreState:s=>{if(!s||typeof s!=='object')return;let idx=Number.isInteger(s.cur)?s.cur:-1;if(s.trackUrl){const found=RPM_TRACKS.findIndex(x=>trackId(x)===s.trackUrl);if(found>=0)idx=found}if(idx>=0&&idx<RPM_TRACKS.length){cur=idx;primePausedTrack()}repeatOne=!!s.repeatOne;playIntent=!!s.playIntent;resumeVisible=!!s.resumeVisible;resumeRun=!!s.resumeRun;rememberMode();syncModeUI();if(Number.isFinite(+s.volume))setMaxMusicVolume(+s.volume)}};})();</script>
 <script id="runpro-enhanced-v04-ultra-patch">
 /* v04 ultra-distance hardening: bounded export density and serialized iOS audio recovery. */
 (() => {
@@ -12264,8 +12285,7 @@ function wrap(){
     var applyVol=function(){
       var v=Math.min(100,Math.max(0,Number(vol.value)||0))/100;
       vol.style.setProperty('--rpm-volume-pct',(v*100)+'%');
-      try{var a=$('rpmAudio');if(a)a.volume=v;
-        if(window.RunProMusic&&RunProMusic.setVolume)RunProMusic.setVolume(v);
+      try{if(window.RunProMusic&&RunProMusic.setMaxVolume)RunProMusic.setMaxVolume(v); /* v45: single volume owner, duck survives slider */
         if(typeof AudioApp!=='undefined'&&AudioApp.setVolume)AudioApp.setVolume(v);}catch(e){}
       try{localStorage.setItem('runpro_v3_volume',String(v));}catch(e){}};
     vol.addEventListener('input',applyVol);vol.addEventListener('change',applyVol);
@@ -13911,7 +13931,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v44',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v45',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
