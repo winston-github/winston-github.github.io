@@ -3596,6 +3596,17 @@ class VoicePlayer {
            washUntil blocks speaking into a zombie OS queue */
         this._health = 'healthy'; this._consecFail = 0; this._washUntil = 0;
         this._channelLog = []; this._toggleLog = []; this._probeLog = [];
+        /* v49: last gesture (for diag gestureAgeMs) + music-switch guard */
+        this._lastGesture = { at: 0, kind: null, downAt: 0 };
+        try {
+            let _gd = 0;
+            document.addEventListener('pointerdown', () => { _gd = Date.now(); }, { capture: true, passive: true });
+            document.addEventListener('pointerup', () => {
+                let now = Date.now();
+                this._lastGesture = { at: now, downAt: _gd,
+                    kind: (_gd && now - _gd >= 450) ? 'longpress' : 'tap' };
+            }, { capture: true, passive: true });
+        } catch(e) {}
         this._lastBoundaryAt = 0; this._stallTimer = null;
         this._diag = []; this._diagSaveT = null;
         try { let saved = JSON.parse(localStorage.getItem('runpro_v35_voice_diag') || '[]');
@@ -4464,7 +4475,11 @@ class VoicePlayer {
                 msg.rate = rate;
                 if (job.voiceOverride && job.voiceOverride.pitch != null) { msg.pitch = job.voiceOverride.pitch; msg.volume = job.voiceOverride.volume; }
                 else if (style.rate != null) { msg.pitch = style.pitch; msg.volume = style.volume; }
-                if (job.diag) { job.diag.voiceName = selected ? selected.name : '(system default)'; job.diag.lang = msg.lang; job.diag.rate = rate; job.diag.speakSource = job.category + (job.preflightIntro ? ':intro' : '') + ':attempt' + attempt; }
+                if (job.diag) { job.diag.voiceName = selected ? selected.name : '(system default)'; job.diag.lang = msg.lang; job.diag.rate = rate; job.diag.speakSource = job.category + (job.preflightIntro ? ':intro' : '') + ':attempt' + attempt;
+                    /* v49 diag: distinguish gesture-window vs residue */
+                    job.diag.gestureKind = this._lastGesture.kind;
+                    job.diag.gestureAgeMs = this._lastGesture.at ? Date.now() - this._lastGesture.at : null;
+                    job.diag.musicGuardMs = (window.__runproMusicGuardUntil || 0) - Date.now(); }
                 const live = () => !job.done && this._cur === job && job.attempt === attempt;
                 /* v37: start source + latency segments recorded in
                    _recordStart; late/stale callbacks leave evidence
@@ -4480,6 +4495,18 @@ class VoicePlayer {
                 try { if (this.synth.paused) this.synth.resume(); } catch(e) {}
                 /* speak() in the same tick as cancel() is dropped on iOS */
                 let gap = (this._health === 'healthy' ? 70 : 220) - (Date.now() - this._lastCancelAt); /* v40 zombie gap */
+                /* v49: a track switch (src/load/play) kills TTS on
+                   device; the re-speak then died the same way while
+                   the new track was still starting. Delay retry /
+                   preview / control speaks until the guard expires.
+                   Intro (gesture sync) and first encourage (start-by
+                   deadline) are exempt -- deferred track change
+                   protects those instead. */
+                let guardMs = (window.__runproMusicGuardUntil || 0) - Date.now();
+                let guardApplies = guardMs > 0 && !job.preflightIntro &&
+                    (attempt > 1 || job.category === 'preview' || job.category === 'control');
+                if (guardApplies) gap = Math.max(gap, Math.min(guardMs, 3000));
+                if (job.diag && guardApplies) job.diag.musicGuardDelayedMs = gap;
                 if (gap > 0) setTimeout(() => { if (live()) this.synth.speak(msg); }, gap);
                 else this.synth.speak(msg);
             };
@@ -4747,6 +4774,24 @@ class VoicePlayer {
        is never reported as success; one fresh-attempt retry is
        allowed only when the evidence proves speech never started. */
     beginRunSession() { return ++this._runSessionId; }
+    /* v49: second run must start from the same voice state as the
+       first (Liu v48: run 2 abnormal -- debug vs residue confound).
+       Clears queue residue/health/wash/gates; never cancels a live
+       emergency utterance (none should exist at a fresh start). */
+    resetVoiceForNewRun() {
+        try {
+            /* only stale-session residue, properly terminalized;
+               live/current jobs (preview/control/emergency) untouched */
+            this._dropQueuedWhere(j => j.sessionId != null &&
+                j.sessionId < this._runSessionId && j.category !== 'emergency',
+                'new-run-reset');
+            this._health = 'healthy'; this._consecFail = 0; /* v49: washUntil kept -- speaking into a zombie OS queue kills the intro */
+            this._lastEncourageSlot = -1; this._warnGateState = {};
+            this._v34ReturnGateUntil = 0;
+            if (!this._cur || this._cur.done) { this.state = 'IDLE'; }
+            this._channelEvent('reset-new-run', { queue: this.q.length });
+        } catch(e) {}
+    }
     preflightSnapshot() {
         let pf = this._preflight;
         if (!pf) return { state: 'IDLE', history: [], attempts: [] };
@@ -4788,6 +4833,7 @@ class VoicePlayer {
         let cur = this._preflight;
         if (cur && ['PREPARING','INTRO_SPEAKING','INTRO_COMPLETED','INTRO_FAILED','INTRO_TIMEOUT','COUNTDOWN'].includes(cur.state))
             return false; /* one start flow at a time */
+        this.resetVoiceForNewRun(); /* v49 */
         let sessionId = this.beginRunSession();
         let textLength = String(txt || '').replace(/\s+/g, '').length;
         let minimumFrozenMs = (opts && opts.minimumFrozenMs != null) ? opts.minimumFrozenMs : Math.max(2400, Math.min(18000,
@@ -6002,9 +6048,16 @@ class AppController {
         const btnStart = document.getElementById('btnRight');
         /* v48: create+resume ctx synchronously on pointerdown, inside
            the gesture, before the 200ms preflight delay drops it */
+        btnStart.addEventListener('pointercancel', () => { window.__runproDebugSuppressStart = false; }, { passive: true }); /* v49: never eat the next tap */
         btnStart.addEventListener('pointerdown', () => { try { AudioApp.unlock(); if (AudioApp.ctx && AudioApp.ctx.state !== 'running') AudioApp._resumeSync('start-pointerdown'); } catch(_){} }, { passive: true });
         btnStart.addEventListener('pointerup', async () => {
             try { AudioApp.unlock(); if (AudioApp.ctx && AudioApp.ctx.state !== 'running') AudioApp._resumeSync('start-pointerup'); } catch(_){}
+            /* v49: debug long-press release must NOT start the run.
+               Arming consumed the gesture; the intro speak then fell
+               outside the iOS gesture-activation window and was
+               swallowed (v48 debug run). Release only disarms the
+               suppress flag; a normal tap starts, identical path. */
+            if (window.__runproDebugSuppressStart) { window.__runproDebugSuppressStart = false; return; }
             if(screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(()=>{});
             let vL = document.getElementById('wakeLockVideo');
             if (vL) {
@@ -6036,14 +6089,18 @@ class AppController {
             } else {
                 AppState.state.remapCurve=null; /* v42: fresh run, no stale remap */ this.setFabState(p,4);this.saveData();resetRunAcc();this._updateBatteryUI();this.setFabMode('NORMAL');AppState.state.runStatus='PRE_FLIGHT';queueMicrotask(()=>{try{window.RunProMusic?.enterPreflight?.()}catch(_){}});
                 this.dials.time.forceSnap(); this.dials.dist.forceSnap();
-                await new Promise(r => setTimeout(r, 200)); if (AppState.state.runStatus !== 'PRE_FLIGHT') return;
+                /* v49: NO 200ms delay. Intro speak() must stay inside
+                   the pointerup synchronous call chain (gesture
+                   activation); the old delay + debug long-press put
+                   it outside and iOS swallowed every segment. */
+                if (AppState.state.runStatus !== 'PRE_FLIGHT') return;
 
-                this.lastVisualPhase = 0.99; AppState.state.tempVoiceLang = null; AppState.state.estTotKm = PhysioEngine.simulatePhysics(AppState.state.snapshot, AppState.state.hw).dist;
+                this.lastVisualPhase = 0.99; AppState.state.tempVoiceLang = null; /* v49: simulatePhysics moved after intro speak */
                 let startM = AppState.state.snapshot[0]; let curLang = p.lang;
                 let sNumVal = isMet ? startM.spd : startM.spd/1.609344; let sUnit = isMet ? " kilometers per hour" : " miles per hour";
                 let sSpeak = VoiceApp.numToSpeech(sNumVal, curLang) + (curLang !== 'zh' ? sUnit : ""); let iSpeak = VoiceApp.numToSpeech(startM.inc, curLang) + (curLang !== 'zh' ? " percent" : "");
                 let initTrans = dStr.trans_start.replace('{s}', sSpeak).replace('{i}', iSpeak); let combinedMsg = dStr.intro[`p${p.lastProg}`] + " " + initTrans;
-                TweenApp.to('runValSpd', isMet?startM.spd:startM.spd/1.609344, v => v.toFixed(1), true); TweenApp.to('runValInc', startM.inc, v => v.toFixed(1), true);
+                /* v49: tweens after speak (gesture chain stays short) */
                 /* v38: explicit PRE_FLIGHT state machine; RUNNING only via
                    COUNTDOWN gate after real intro onend + freeze,
                    or explicit failure/timeout outcome + notice.
@@ -6052,6 +6109,8 @@ class AppController {
                     if (outcome && outcome.state !== 'CANCELLED' && AppState.state.runStatus === 'PRE_FLIGHT')
                         AppState.state.runStatus = 'RUNNING';
                 });
+                AppState.state.estTotKm = PhysioEngine.simulatePhysics(AppState.state.snapshot, AppState.state.hw).dist;
+                TweenApp.to('runValSpd', isMet?startM.spd:startM.spd/1.609344, v => v.toFixed(1), true); TweenApp.to('runValInc', startM.inc, v => v.toFixed(1), true);
             }
         });
 
@@ -7959,9 +8018,33 @@ async function setTrackSource(item,autoplay=false){
  return true;
 }
 function primePausedTrack(){syncProfile();if(cur<0)cur=nextIndex();const item=RPM_TRACKS[cur];if(playIntent||playing){prepareTrackText();return} /* v45: entering PRE_FLIGHT must not kill an on-air radio */if(item&&audio.src&&audio.src===item.u&&audio.readyState>0){playing=false;icon.innerHTML=PLAY;prepareTrackText();return}playIntent=false;setTrackSource(item,false).catch(()=>{});playing=false;icon.innerHTML=PLAY;prepareTrackText()}
-function play(i){streamRetryCount=0;syncProfile();try{if(window.__runproAudioSession)__runproAudioSession.setMusic(true,'music-play');}catch(e){}cur=i;lastSwitchAt=Date.now();playIntent=true;trackTitle.textContent=displayTitle(RPM_TRACKS[i]);trackCredit.textContent=RPM_CREDITS[i]||'';prepareTrackText();setTrackSource(RPM_TRACKS[i],true).catch(()=>{})}
+function play(i){streamRetryCount=0;window.__runproMusicGuardUntil=Date.now()+2500;logSwitch('switch',{to:i});syncProfile();try{if(window.__runproAudioSession)__runproAudioSession.setMusic(true,'music-play');}catch(e){}cur=i;lastSwitchAt=Date.now();playIntent=true;trackTitle.textContent=displayTitle(RPM_TRACKS[i]);trackCredit.textContent=RPM_CREDITS[i]||'';prepareTrackText();setTrackSource(RPM_TRACKS[i],true).catch(()=>{})}
 function toggle(){syncProfile();const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&playIntent&&audio.paused&&audio.src){try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleStreamRecovery())}catch(e){scheduleStreamRecovery()}icon.innerHTML=PAUSE;return} /* v45: system-paused radio resumes, tap does not kill it */if(playIntent||playing||!audio.paused){playIntent=false;manualStreamStop=!!(item&&isStream(item));clearStreamTimers();destroyHls();internalMediaReset=true;try{audio.pause();if(manualStreamStop){audio.removeAttribute('src');audio.load()}}catch(e){}setTimeout(()=>internalMediaReset=false,250);streamWaiting=false;playing=false;icon.innerHTML=PLAY;reset()}else if(cur>=0){playIntent=true;manualStreamStop=false;setTrackSource(RPM_TRACKS[cur],true).catch(()=>{})}else play(nextIndex())}
-function next(){const b=document.getElementById('rpmNext');b?.blur();b?.classList.remove('rpm-pressed');play(nextIndex())}
+/* v49: track change vs voice mutual exclusion (non-stream only;
+   radio stream path untouched). ended/manual next/repeat while an
+   utterance is STARTING/SPEAKING is queued until voice idle
+   (20s cap), because src/load/play kills TTS on device and the
+   re-speak died again during the new track's start-up. After any
+   switch, a 2.5s guard window delays retry/preview/control speaks. */
+let pendingTrackChange=null,pendingTrackTimer=null;
+window.__runproMusicSwitchLog=window.__runproMusicSwitchLog||[];
+function voiceBusy(){try{return typeof VoiceApp!=='undefined'&&(VoiceApp.state==='SPEAKING'||VoiceApp.state==='STARTING')}catch(e){return false}}
+function logSwitch(ev,extra){try{window.__runproMusicSwitchLog.push(Object.assign({at:Date.now(),ev,voiceBusy:voiceBusy()},extra||{}));if(window.__runproMusicSwitchLog.length>60)window.__runproMusicSwitchLog.splice(0,window.__runproMusicSwitchLog.length-60)}catch(e){}}
+function deferTrackChange(kind,fn){
+  if(cur>=0&&isStream(RPM_TRACKS[cur])){fn();return} /* radio: never defer/reload */
+  if(!voiceBusy()){fn();return}
+  pendingTrackChange={kind,fn,at:Date.now(),intentAtDefer:!!playIntent};logSwitch('deferred',{kind});
+  clearInterval(pendingTrackTimer);
+  pendingTrackTimer=setInterval(()=>{
+    if(!pendingTrackChange){clearInterval(pendingTrackTimer);return}
+    if(pendingTrackChange.intentAtDefer&&!playIntent){pendingTrackChange=null;clearInterval(pendingTrackTimer);logSwitch('dropped-no-intent',{});return}
+    if(!voiceBusy()||Date.now()-pendingTrackChange.at>20000){
+      const p=pendingTrackChange;pendingTrackChange=null;clearInterval(pendingTrackTimer);
+      logSwitch('executed',{kind:p.kind,waitedMs:Date.now()-p.at});p.fn();
+    }
+  },400);
+}
+function next(){const b=document.getElementById('rpmNext');b?.blur();b?.classList.remove('rpm-pressed');deferTrackChange('next',()=>play(nextIndex()))}
 function syncModeUI(){modeBtn.classList.toggle('mode-repeat',repeatOne);modeBtn.setAttribute('aria-pressed',repeatOne?'true':'false');modeBtn.setAttribute('aria-label',repeatOne?'Repeat current track; press for shuffle':'Shuffle; press to repeat current track');modeIcon.innerHTML=repeatOne?'<path d="M7 6h9.17l-1.59-1.59L16 3l4 4-4 4-1.42-1.41L16.17 8H7a3 3 0 0 0-3 3v1H2v-1a5 5 0 0 1 5-5zm10 12H7.83l1.59 1.59L8 21l-4-4 4-4 1.42 1.41L7.83 16H17a3 3 0 0 0 3-3v-1h2v1a5 5 0 0 1-5 5z"/>':'<path d="M16.5 3H21v4.5l-1.75-1.75-3.7 3.7-1.4-1.4 3.7-3.7L16.5 3zM3 6h3.2c2.25 0 3.5 1.05 4.75 2.7l4.1 5.4c.85 1.12 1.7 1.9 3.15 1.9H19v-2.5l3 3.5-3 3.5V18h-.8c-2.25 0-3.5-1.05-4.75-2.7l-4.1-5.4C8.5 8.78 7.65 8 6.2 8H3V6zm0 10h3.2c1.1 0 1.82-.45 2.5-1.18l1.25 1.65C8.92 17.48 7.78 18 6.2 18H3v-2z"/>';}
 function toggleMode(){repeatOne=!repeatOne;rememberMode();syncModeUI()}
 function pauseSmart(kind){if(playIntent||playing||!audio.paused){const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&kind!=='manual'){playIntent=true;playing=true;resumeRun=false;resumeVisible=false;icon.innerHTML=PAUSE;return} /* v45: no stale resume flag reloads the radio later */if(kind==='visibility'){resumeVisible=playIntent||playing;hiddenAt=Date.now()}if(kind==='run')resumeRun=playIntent||playing;audio.pause();clearStreamTimers();streamWaiting=false;playing=false;if(kind==='manual')playIntent=false;icon.innerHTML=PLAY;reset()}}
@@ -8035,7 +8118,7 @@ host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;i
     e.stopPropagation();ensureMusicGraph();setMaxMusicVolume(Number(vol.value)/100);
   },{passive:true}));
   function bindMusicMediaEvents(el){
-  el.onended=()=>{if(el!==audio)return;if(cur>=0&&isStream(RPM_TRACKS[cur])&&playIntent){scheduleStreamRecovery();return} /* v45: live radio never advances on ended */if(repeatOne&&cur>=0)setTrackSource(RPM_TRACKS[cur],true).catch(()=>{});else next()};
+  el.onended=()=>{if(el!==audio)return;if(cur>=0&&isStream(RPM_TRACKS[cur])&&playIntent){scheduleStreamRecovery();return} /* v45: live radio never advances on ended */if(repeatOne&&cur>=0)deferTrackChange('repeat',()=>setTrackSource(RPM_TRACKS[cur],true).catch(()=>{}));else next()}; /* v49 defer under voice */
   el.addEventListener('volumechange',()=>{if(el!==audio)return;
     if(applyingVolume)return;
     if(audio.muted){isMusicMuted=true}
@@ -8067,7 +8150,7 @@ function bindRunState(){
 }
 bindRunState();
 if(!stateBound){let attempts=0,t=setInterval(()=>{attempts++;if(bindRunState()||attempts>100)clearInterval(t)},50)}
-window.RunProMusic={enterPreflight:()=>{preflightPinned=true;clearTimeout(timer);host.classList.add('music-open');panel.setAttribute('aria-hidden','false');primePausedTrack();prepareTrackText(true)},show:()=>show(false),hide:()=>hide(true),play:()=>{if(!playing)toggle()},pause:()=>pauseSmart('manual'),next,setRepeat:v=>{repeatOne=!!v;rememberMode();syncModeUI()},setDuck:setMusicDuck,recover:recoverMusicAudio,getAudioState:()=>({playIntent,playing,paused:audio.paused,ended:audio.ended,ctxState:musicCtx?musicCtx.state:null,duckFactor,volume:maxMusicVolume,readyState:audio.readyState,streamWaiting,streamRetryCount,isStream:cur>=0&&isStream(RPM_TRACKS[cur])}) /* v40 diag truth */,setMaxVolume:setMaxMusicVolume,getMaxVolume:()=>maxMusicVolume,getState:()=>({cur,trackUrl:cur>=0?trackId(RPM_TRACKS[cur]):'',repeatOne,volume:maxMusicVolume,muted:isMusicMuted,playIntent,resumeVisible,resumeRun}),restoreState:s=>{if(!s||typeof s!=='object')return;let idx=Number.isInteger(s.cur)?s.cur:-1;if(s.trackUrl){const found=RPM_TRACKS.findIndex(x=>trackId(x)===s.trackUrl);if(found>=0)idx=found}if(idx>=0&&idx<RPM_TRACKS.length){cur=idx;primePausedTrack()}repeatOne=!!s.repeatOne;playIntent=!!s.playIntent;resumeVisible=!!s.resumeVisible;resumeRun=!!s.resumeRun;rememberMode();syncModeUI();if(Number.isFinite(+s.volume))setMaxMusicVolume(+s.volume)}};})();</script>
+window.RunProMusic={enterPreflight:()=>{preflightPinned=true;clearTimeout(timer);host.classList.add('music-open');panel.setAttribute('aria-hidden','false');primePausedTrack();prepareTrackText(true)},show:()=>show(false),hide:()=>hide(true),play:()=>{if(!playing)toggle()},pause:()=>pauseSmart('manual'),next,setRepeat:v=>{repeatOne=!!v;rememberMode();syncModeUI()},setDuck:setMusicDuck,recover:recoverMusicAudio,getAudioState:()=>({playIntent,playing,paused:audio.paused,ended:audio.ended,ctxState:musicCtx?musicCtx.state:null,duckFactor,volume:maxMusicVolume,readyState:audio.readyState,streamWaiting,streamRetryCount,isStream:cur>=0&&isStream(RPM_TRACKS[cur]),musicGuardUntil:window.__runproMusicGuardUntil||0,pendingTrackChange:!!pendingTrackChange}) /* v40 diag truth */,setMaxVolume:setMaxMusicVolume,getMaxVolume:()=>maxMusicVolume,getState:()=>({cur,trackUrl:cur>=0?trackId(RPM_TRACKS[cur]):'',repeatOne,volume:maxMusicVolume,muted:isMusicMuted,playIntent,resumeVisible,resumeRun}),restoreState:s=>{if(!s||typeof s!=='object')return;let idx=Number.isInteger(s.cur)?s.cur:-1;if(s.trackUrl){const found=RPM_TRACKS.findIndex(x=>trackId(x)===s.trackUrl);if(found>=0)idx=found}if(idx>=0&&idx<RPM_TRACKS.length){cur=idx;primePausedTrack()}repeatOne=!!s.repeatOne;playIntent=!!s.playIntent;resumeVisible=!!s.resumeVisible;resumeRun=!!s.resumeRun;rememberMode();syncModeUI();if(Number.isFinite(+s.volume))setMaxMusicVolume(+s.volume)}};})();</script>
 <script id="runpro-enhanced-v04-ultra-patch">
 /* v04 ultra-distance hardening: bounded export density and serialized iOS audio recovery. */
 (() => {
@@ -13609,7 +13692,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   var PENDING_KEY = 'runpro_v39_debug_pending';
   var MAX_EVENTS = 8000;
-  var POLL_MS = 250;
+  var POLL_MS = 1000; /* v49: 250ms diag deep-copy poll could block speak; 1s is enough */
   var SUMMARY_MS = 30000;
   var PERSIST_MS = 15000;
 
@@ -13952,7 +14035,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v48',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v49',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -13970,6 +14053,9 @@ window.__RUNPRO_V38__={VERSION:'38.0',
           cancelLog: VoiceApp.cancelLogSnapshot(), channelLog: VoiceApp._channelLog.slice(), toggleLog: VoiceApp._toggleLog.slice(), probeLog: VoiceApp._probeLog.slice(), audioSessionLog: (window.__runproAudioSession ? __runproAudioSession.log() : []),
           returnLog: VoiceApp.returnLogSnapshot(),
           ctxResumeLog: (window.__runproCtxResumeLog || []).slice(),
+          persistMs: session.lastPersistMs || null,
+          persistDeferredMs: session.persistDeferredMs || 0,
+          musicSwitchLog: (window.__runproMusicSwitchLog || []).slice(),
           sessionWrites: (window.__runproAudioSession ? __runproAudioSession.stats().writes : null)
         };
       } catch (e) {}
@@ -13984,12 +14070,29 @@ window.__RUNPRO_V38__={VERSION:'38.0',
     return payload;
   }
 
+  var persistScheduled = false;
   function persist() {
-    if (!session) return;
-    session.lastPersistAt = now();
-    try {
-      localStorage.setItem(PENDING_KEY, JSON.stringify(snapshotPayload(false)));
-    } catch (e) {
+    /* v49: never serialize/write synchronously near speech.
+       Defer to idle, and while PRE_FLIGHT or an utterance is
+       STARTING/SPEAKING keep deferring (cap ~20s). */
+    if (!session || persistScheduled) return;
+    persistScheduled = true;
+    var waited = 0;
+    var run = function () {
+      if (!session) { persistScheduled = false; return; }
+      var busy = false;
+      try { busy = runStatus() === 'PRE_FLIGHT' ||
+        (typeof VoiceApp !== 'undefined' &&
+         (VoiceApp.state === 'SPEAKING' || VoiceApp.state === 'STARTING')); } catch (e) {}
+      if (busy && waited < 20000) { waited += 1000; setTimeout(run, 1000); return; }
+      persistScheduled = false;
+      session.lastPersistAt = now();
+      var t0 = (window.performance && performance.now) ? performance.now() : now();
+      try {
+        localStorage.setItem(PENDING_KEY, JSON.stringify(snapshotPayload(false)));
+        session.lastPersistMs = Math.round(((window.performance && performance.now) ? performance.now() : now()) - t0);
+        session.persistDeferredMs = waited;
+      } catch (e) {
       /* quota: keep the newest half and retry once */
       try {
         var keep = session.events.slice(-Math.floor(session.events.length / 2));
@@ -13997,7 +14100,10 @@ window.__RUNPRO_V38__={VERSION:'38.0',
         p.events = keep; p.truncatedForQuota = true;
         localStorage.setItem(PENDING_KEY, JSON.stringify(p));
       } catch (e2) {}
-    }
+      }
+    };
+    if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 3000 });
+    else setTimeout(run, 0);
   }
 
   function onVisibility() {
@@ -14058,7 +14164,10 @@ window.__RUNPRO_V38__={VERSION:'38.0',
     window.addEventListener('unhandledrejection', onRejection);
     attachGestures(); /* v42 */
     session.timer = setInterval(poll, POLL_MS);
-    poll();
+    /* v49: no synchronous poll()/persist() in begin() -- arming
+       happens with the finger still down; blocking here changed
+       the very behaviour being recorded. */
+    setTimeout(function () { if (session) poll(); }, 0);
     persist();
     return true;
   }
@@ -14280,14 +14389,9 @@ window.__RUNPRO_V38__={VERSION:'38.0',
   }
   function showFrame(kind) {
     var f = ensureFrame();
-    f.className = kind === 'failed' ? 'v39-frame-failed' : 'v39-frame-armed';
-    /* flash 2s, then breathe once per minute (CSS animation) */
-    requestAnimationFrame(function () { f.classList.add('v39-frame-flash'); });
-    clearTimeout(flashTimer);
-    flashTimer = setTimeout(function () {
-      f.classList.remove('v39-frame-flash');
-      f.classList.add('v39-frame-breathe');
-    }, 2000);
+    /* v49: static frame only -- flash/breathe animation removed so
+       the recorder adds zero rendering load near speech. */
+    f.className = (kind === 'failed' ? 'v39-frame-failed' : 'v39-frame-armed') + ' v39-frame-flash';
   }
   function hideFrame() {
     clearTimeout(flashTimer);
@@ -14301,6 +14405,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
   }
   function arm() {
     if (state !== 'idle') return;
+    window.__runproDebugSuppressStart = true; /* v49 */
     state = 'loading';
     armedAt = Date.now();
     sawRunning = false;
@@ -14451,7 +14556,12 @@ window.__RUNPRO_V38__={VERSION:'38.0',
         id: e.pointerId,
         timer: setTimeout(function () {
           press = null;
-          arm(); /* releasing now starts the run as usual */
+          /* v49: arm ONLY. Suppress the start on release so the
+             run begins with a normal tap, identical to the
+             non-debug path (gesture activation intact). */
+          window.__runproDebugSuppressStart = true;
+          arm();
+          toast('偵錯記錄已開啟，放開後再點開始', 'Debug recording armed. Release, then tap Start.');
         }, HOLD_MS) };
     }, { passive: true });
     btn.addEventListener('pointermove', function (e) {
@@ -14463,7 +14573,9 @@ window.__RUNPRO_V38__={VERSION:'38.0',
       btn.addEventListener(ev, cancel, { passive: true });
     });
     btn.addEventListener('contextmenu', function (e) {
-      if (press) e.preventDefault();
+      /* v49: also after arming (press already null) -- iOS callout
+         must not consume the release gesture */
+      if (press || window.__runproDebugSuppressStart) e.preventDefault();
     });
   }
   if (document.readyState === 'loading')
