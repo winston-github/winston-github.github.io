@@ -4323,12 +4323,15 @@ class VoicePlayer {
         else if (category === 'preview') this._dropQueuedWhere(j => j.category === 'encourage' || j.category === 'suggestion', 'preview-priority');
         else if (category === 'fuel') this._dropQueuedWhere(j => j.category === 'suggestion', 'fuel-priority');
         /* whole sentence in ONE utterance; only >160 chars split at
-           sentence boundaries as one un-splittable group (v34). */
+           sentence boundaries as one un-splittable group (v34).
+           v46: opts.chunkMaxChars (intro 3rd attempt) forces short
+           sentence parts, each confirmed by its own onend. */
+        let chunkMax = (opts && opts.chunkMaxChars) || 160;
         let parts = [];
-        if (String(txt).length <= 160) parts = [String(txt)];
+        if (String(txt).length <= chunkMax) parts = [String(txt)];
         else {
             let sents = String(txt).match(/[^。！？.!?]+[。！？.!?]*/g) || [String(txt)]; let buf = '';
-            sents.forEach(x => { if (buf && (buf + x).length > 160) { parts.push(buf); buf = x; } else buf += x; });
+            sents.forEach(x => { if (buf && (buf + x).length > chunkMax) { parts.push(buf); buf = x; } else buf += x; });
             if (buf) parts.push(buf);
         }
         let group = ++this._seq;
@@ -4562,8 +4565,23 @@ class VoicePlayer {
                 /* require boundary evidence: flags can lie while speech
                    is healthy (v34 T2); no-boundary jobs use watchdog */
                 if (!job.diag || !(job.diag.boundaryCount >= 1)) return;
-                if (!lastAct || nowS - lastAct < 1500) return;
-                if (!this.synth || this.synth.speaking || this.synth.pending) return;
+                /* v46: device id138-146 -- boundary stopped at char 2-4
+                   while synth.speaking stayed TRUE (zombie flag), so the
+                   old flags veto never let the stall verdict fire and
+                   every sentence sat dead until the 9-13s watchdog.
+                   Boundary evidence outranks the flag: early progress
+                   (<0.5) + stall >= 2.2s (rate-scaled) = killed, even
+                   if speaking claims otherwise. Later progress keeps a
+                   longer leash so healthy slow speech is never cut. */
+                let _rate = (job.diag && job.diag.rate) || 1.08;
+                let _prog0 = (job.diag && typeof job.diag.lastCharIndex === 'number' &&
+                    job.diag.textLength) ? job.diag.lastCharIndex / job.diag.textLength : null;
+                let _stallMs = Math.round(((job.diag && job.diag.lastCharIndex <= 6) ? 1600 : 2200) * Math.max(0.6, Math.min(2.2, 1.08 / _rate))); /* v46 device: cut at char 2-4 */
+                if (_prog0 != null && _prog0 >= 0.5) _stallMs = Math.max(_stallMs, 3500);
+                if (!lastAct || nowS - lastAct < _stallMs) return;
+                if (!this.synth) return;
+                if ((this.synth.speaking || this.synth.pending) &&
+                    !(_prog0 != null && _prog0 < 0.5)) return;
                 let onstartAt = (job.diag && job.diag.onstartAt) || job.startedAt || nowS;
                 let elapsed = nowS - onstartAt;
                 let progress = (job.diag && typeof job.diag.lastCharIndex === 'number' &&
@@ -4573,8 +4591,12 @@ class VoicePlayer {
                 let strict = (job.category === 'preview' || job.category === 'control');
                 let nearEnd = (progress != null && progress >= (strict ? 0.92 : 0.8)) ||
                     elapsed >= (job.expectedMs || 8000) * (strict ? 0.98 : 0.85);
+                /* v46: encouragement re-speaks the whole sentence once
+                   too (Liu: 3-4 chars then cut, every slot, while music
+                   played). One retry only; a second stall ends fast. */
                 let willRetry = !nearEnd &&
-                    (job.category === 'preview' || job.category === 'control') &&
+                    (job.category === 'preview' || job.category === 'control' ||
+                     job.category === 'encourage') &&
                     !job.preflightIntro && !job._killedRetry;
                 if (!willRetry) clearInterval(this._stallTimer);
                 this._channelEvent('boundary-stall', { id: job.id, category: job.category,
@@ -4585,14 +4607,15 @@ class VoicePlayer {
                     finish('COMPLETED', true, 'onend-lost');
                     return;
                 }
-                if ((job.category === 'preview' || job.category === 'control') &&
+                if ((job.category === 'preview' || job.category === 'control' ||
+                     job.category === 'encourage') &&
                     !job.preflightIntro && !job._killedRetry) {
                     job._killedRetry = true; job._killedRetryPending = true; job.onstart = false;
                     if (job.diag) { job.diag.onstartAt = null; job.diag.lastBoundaryAt = null;
-                        job.diag.lastCharIndex = null; } /* boundaryCount kept as evidence */
+                        job.diag.lastCharIndex = null; job.diag.killedRetryAt = Date.now(); }
                     this._cancelSynth('killed-early-retry', job);
-                    this._washUntil = Date.now() + 450;
-                    setTimeout(() => { if (!job.done && this._cur === job) attemptSpeak(); }, 500);
+                    this._washUntil = Date.now() + 550;
+                    setTimeout(() => { if (!job.done && this._cur === job) attemptSpeak(); }, 600);
                     return; /* stall interval stays armed for the retry */
                 }
                 this._cancelSynth('boundary-stall', job);
@@ -4875,7 +4898,7 @@ class VoicePlayer {
                 (reason === 'swallowed' || diagReason === 'swallowed-flush' ||
                  diagReason === 'watchdog-no-onstart' || reason === 'return-not-started');
             this._pfCancelIntroJobs(pf, 'intro-failed'); /* no residue parts */
-            if (provablyNeverStarted && att.n === 1) {
+            if (provablyNeverStarted && att.n < 3) { /* v46: 3rd attempt chunked */
                 att.outcome = 'RETRYING';
                 /* fresh attempt after the post-cancel gap; new utteranceIds */
                 /* v44: let the session settle after the swallowed
@@ -4901,6 +4924,7 @@ class VoicePlayer {
             att.outcome = 'INTRO_FAILED'; att.cancelReason = cls;
             this._pfTerminal(pf, 'INTRO_FAILED', cls);
         }, { category: 'control', preflightIntro: true, introAttempt: att.n,
+             chunkMaxChars: att.n >= 3 ? 28 : null, /* v46 short parts */
              sessionId: pf.sessionId, noInternalRetry: true,
              watchdogFloorMs: pf.watchdogFloorOverride || Math.round(expectedMs * 2.2 + 8000),
              observer,
@@ -8004,6 +8028,8 @@ host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;i
     function applyMusicVolume(){const target=effectiveVolume();applyingVolume=true;const graph=ensureMusicGraph();try{audio.defaultMuted=false;if(graph&&musicGain){audio.muted=false;audio.volume=1;musicGain.gain.cancelScheduledValues(musicCtx.currentTime);musicGain.gain.setTargetAtTime(target,musicCtx.currentTime,.012)}else{audio.muted=target<=.0001;audio.volume=target}}catch(e){}applyingVolume=false;syncVolumeUI()}
     let recoverFails=0,recoverBackoffUntil=0;
     function recoverMusicAudio(reason){ /* v29 exported; v40 stream-aware */
+    /* v46: never play()/volume-write the stream under a live utterance */
+    try{if(typeof VoiceApp!=='undefined'&&VoiceApp.state==='SPEAKING'&&!/user|toggle|play/.test(reason||''))return;}catch(e){}
     try{if(window.__runproAudioSession)__runproAudioSession.setMusic(!!playIntent,'music-recover');}catch(e){}
     ensureMusicGraph();
     if(musicCtx&&(musicCtx.state==='suspended'||musicCtx.state==='interrupted'))musicCtx.resume().catch(()=>{});
@@ -8036,7 +8062,11 @@ host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;i
     maxMusicVolume=clampVolume(v);isMusicMuted=maxMusicVolume<=.0001;
     if(maxMusicVolume>0)lastVol=maxMusicVolume;applyMusicVolume();
   }
-  function setMusicDuck(on){duckFactor=on?.16:1;applyMusicVolume()} /* v29 music yields deeper; beat stays full */
+    function setMusicDuck(on){duckFactor=on?.16:1;
+     /* v46: iOS ignores element volume (except mute); writing it at
+        every utterance start/end only renegotiates the session under
+        the TTS. Record the factor, touch nothing. Non-iOS ducks. */
+     if(!isIOSWebKit)applyMusicVolume();} /* v29 music yields; beat stays full */
   document.getElementById('rpmMute').onclick=e=>{
     e.preventDefault();e.stopPropagation();
     if(isMusicMuted||maxMusicVolume<=.0001){maxMusicVolume=Math.max(.05,clampVolume(lastVol||.8));isMusicMuted=false}
@@ -12497,7 +12527,8 @@ var A=(typeof AudioApp!=='undefined')?AudioApp:null;
 if(!A||window.__RUNPRO_V29__)return;
 var BACKOFF=[0,300,700,1500,3000],LOW_FREQ_MS=10000,PRI3_MIN_MS=90000;
 var counters={beatsScheduled:0,flashes:0,recoveries:0,recoveryAttempts:0,voiceStarts:0,voiceEnds:0,
- musicRecoveries:0,pri3Spoken:0,pri3Gated:0,gestureResumes:0,ctxRecreated:0,gunCalls:0,legacyDelegated:0};
+ musicRecoveries:0,pri3Spoken:0,pri3Gated:0,gestureResumes:0,ctxRecreated:0,gunCalls:0,legacyDelegated:0,
+ suppressedRecoveries:0,anchorCancels:0,droppedLateBeats:0,recoverReasons:{}}; /* v46 */
 var grid={active:false,anchorPerf:0,anchorBeat:0,bpm:120,lastScheduled:-Infinity,lastFlashed:-Infinity,lastFlashSide:null,lastFlashAt:0};
 var state='OK'; /* OK | RECOVERING | NEEDS_GESTURE */
 var attempt=0,recoverTimer=null,schedTimer=null,watchTimer=null;
@@ -12523,6 +12554,11 @@ var accentMod=0;
 function isAccent(idx){return ((idx%3)+3)%3===accentMod;}
 function anchorGrid(nextSide,delayMs,bpm){
  var now=performance.now();
+ /* v46: re-anchor MUST cancel the 900ms lookahead nodes of the old
+    grid, else old+new beats overlap (dong-dong-DA mashed together
+    after every voice cut / tap restore). */
+ if(grid.active&&scheduledNodes.length){counters.anchorCancels+=scheduledNodes.filter(function(n){return n.atPerf>now;}).length;
+  cancelFutureNotes(now);}
  if(bpm)grid.bpm=Math.max(30,Math.min(240,bpm));
  var idx=0;
  if(nextSide==='right')idx=1;
@@ -12538,7 +12574,7 @@ function setBpmPhaseContinuous(bpm){
  var now=performance.now(),phase=beatFloatAt(now);
  var big=Math.abs(bpm-grid.bpm)>12;
  grid.anchorBeat=phase;grid.anchorPerf=now;grid.bpm=bpm;A.bpm=bpm;
- if(big||Math.abs(bpm-(setBpmPhaseContinuous._lastCancelBpm||0))>=0.25){cancelFutureNotes(now+140);setBpmPhaseContinuous._lastCancelBpm=bpm;} /* v33: 900ms lookahead nodes must not overlap the new grid (flam kills accent) */
+ if(big||Math.abs(bpm-(setBpmPhaseContinuous._lastCancelBpm||0))>=0.25){cancelFutureNotes(now+60);setBpmPhaseContinuous._lastCancelBpm=bpm;} /* v33/v46: lookahead nodes must not overlap the new grid */
  ev('grid.bpm','bpm='+bpm+' phase='+phase.toFixed(3));
 }
 function cancelFutureNotes(afterPerf){
@@ -12560,7 +12596,7 @@ function ctxTimeForPerf(perf){
 function scheduleBeat(idx){
  var ctx=A.ctx;if(!ctx||ctx.state!=='running')return false;
  var atPerf=beatPerf(idx),t=ctxTimeForPerf(atPerf);
- if(t<ctx.currentTime-Math.min(0.3,beatMs()/2000))return false; /* v33: >half interval late = drop (old), slight lateness still clamped (v32) */
+ if(t<ctx.currentTime-0.03){counters.droppedLateBeats++;return false;} /* v46: late beats are DROPPED, never clamped onto now (clamping stacked several beats at one instant = mashed cadence) */
  var accent=isAccent(idx); /* v30 dong-dong-DA, rotates feet */
  var osc=ctx.createOscillator(),env=ctx.createGain();
  osc.connect(env);env.connect(A.duckGain);
@@ -12692,8 +12728,14 @@ function runRecovery(reason,gesture){
      do not fight speech for the audio session. Voice end re-runs this. */
   ev('recover.deferred_voice',reason);return Promise.resolve(false);
  }
- if(!needRecovery()&&!flashStale()&&!/status-running|visible|pageshow|force|gesture/.test(reason||'')){
-  state='OK';attempt=0;counters.recoveries++;return Promise.resolve(true);}
+ if(!needRecovery()&&!flashStale()&&state==='OK'&&!/status-running|visible|pageshow/.test(reason||'')){ /* v46: real return/resume still re-asserts gait (P8) */
+  /* v46 quiet: healthy = zero recovery work, zero counter inflation.
+     Device v45: 65 recoveries/70 musicRecoveries in 235s, mostly
+     no-op churn that still re-asserted gait, restarted the scheduler
+     timer and rewrote music volume. Real returns (visible/pageshow)
+     still recover because needRecovery/flashStale/state gate them. */
+  counters.suppressedRecoveries++;return Promise.resolve(true);}
+ counters.recoverReasons[reason||'']=(counters.recoverReasons[reason||'']||0)+1;
  state='RECOVERING';
  return attemptRecovery(reason,gesture).then(function(ok){
   if(ok){state='OK';attempt=0;counters.recoveries++;ev('recover.ok',reason);
@@ -12710,8 +12752,13 @@ function requestRecovery(reason){
  return runRecovery(reason||'request',false);
 }
 function forceRestore(source){
- counters.legacyDelegated++;counters.gestureResumes++;
+ counters.legacyDelegated++;
  if(status()!=='RUNNING')return {ok:false,reason:'not-running'};
+ /* v46: healthy tap = no recovery storm (restore-first only when
+    something is actually down; gait cycling is the UI layer's job) */
+ if(state==='OK'&&!needRecovery()&&!flashStale()){
+  counters.suppressedRecoveries++;return {ok:true,reason:'healthy-suppressed'};}
+ counters.gestureResumes++;
  attempt=0;
  var p=runRecovery('force:'+source,true);
  return {ok:true,reason:'authority',promise:p};
@@ -12733,10 +12780,16 @@ function onVoiceStart(){
 function onVoiceEnd(){
  if(!speaking)return;
  speaking=false;counters.voiceEnds++;ev('voice.end','');
- attempt=0;
- /* deterministic sequence: beat first, then music unduck+recover */
- runRecovery('voice-end',false);
- setTimeout(function(){recoverMusic('voice-end');},60);
+ /* v46: a voice cut/end must NOT trigger beat recovery or music
+    play() churn when everything is healthy -- that churn re-anchored
+    the beat and fought the stream after every truncated sentence.
+    Only real damage recovers; music gets a grace period first. */
+ if(needRecovery()||flashStale()||state!=='OK'){attempt=0;runRecovery('voice-end',false);}
+ setTimeout(function(){
+  if(speaking)return;
+  var ms=window.RunProMusic&&RunProMusic.getAudioState?RunProMusic.getAudioState():null;
+  if(ms&&ms.playIntent&&ms.paused)recoverMusic('voice-end');
+ },900);
 }
 /* ---- take over AudioApp surface ---- */
 var origStart=A.start.bind(A),origStop=A.stop.bind(A);
@@ -12795,8 +12848,10 @@ if(typeof VoiceApp!=='undefined'&&VoiceApp&&VoiceApp.addVoiceListener){
 try{if(window.__runproRecoveryCoordinator)window.__runproRecoveryCoordinator.request=function(r){return requestRecovery(r||'coordinator');};}catch(e){}
 window.__runproV6RequestAutoRestore=function(r){return requestRecovery(r||'v6');};
 window.__runproV6ForceRestore=function(s){return forceRestore(s||'v6');};
-window.__runproResumeBeatFromGesture=function(s){counters.gestureResumes++;
+window.__runproResumeBeatFromGesture=function(s){
  if(status()!=='RUNNING')return {ok:false,reason:'not-running'};
+ if(state==='OK'&&!needRecovery()&&!flashStale()){counters.suppressedRecoveries++;return {ok:true,reason:'healthy-suppressed'};} /* v46 */
+ counters.gestureResumes++;
  attempt=0;runRecovery('gesture:'+(s||'tap'),true);return {ok:true,reason:'authority'};};
 if(window.RunProV6&&window.RunProV6.stepAdvance){
  window.__runproV29OrigStepAdvance=window.RunProV6.stepAdvance;
@@ -12860,7 +12915,8 @@ window.__RUNPRO_V29__={VERSION:'30.0',counters:counters,events:events,
  requestRecovery:requestRecovery,forceRestore:forceRestore,
  beatPerf:beatPerf,sideOf:sideOf,
  _test:{setLastPri3:function(t){lastPri3At=t;},attempt:function(){return attempt;},
-   speaking:function(){return speaking;}}};
+   speaking:function(){return speaking;},
+   scheduled:function(){return scheduledNodes.map(function(n){return {idx:n.idx,atPerf:n.atPerf};});}}}; /* v46 audible-node snapshot */
 try{window.__RUNPRO_V28__=window.__RUNPRO_V28__||{};window.__RUNPRO_V28__.audio=window.__RUNPRO_V29__;}catch(e){}
 ev('boot','authority installed');
 })();
@@ -13931,7 +13987,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v45',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v46',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
