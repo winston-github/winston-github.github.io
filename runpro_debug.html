@@ -9,133 +9,36 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Pro Treadmill OS - Tactical Edition (v18.0 / runpro_v18 save-race-rename-gethist)</title>
-<script id="runpro-v45-audio-session">
-/* v44 audio session manager (SPEC-V44). v40 intent-following switched
-   type per voice category and per instantaneous music paused state;
-   the v6 layer additionally overwrote the legacy assert to force
-   'playback'. Real-device debug (v43): 38 transitions in 140s, and
-   every started utterance died at a music-pause/session-switch
-   instant. Now ONE stable type per run, single writer:
-     own music intent (playIntent, sticky over paused flaps) -> playback
-     running / beat / any voice -> transient (duck others)
-     nothing -> auto (released)
-   Voice category never switches type mid-run. While an utterance has
-   started, type changes are deferred until voice idle + grace.
-   Downgrades need 4s sustained intent (hysteresis) so radio paused
-   flapping cannot oscillate the session. Tradeoff, honestly: transient
-   ducks external audio for the run; playback pauses it -- chosen only
-   when the user chose this app's own music. speechSynthesis is NOT
-   governed by audioSession (WebKit 333519); silent-switch immunity
-   for TTS cannot be guaranteed by any type. */
+<script id="runpro-v48-no-session">
+/* v48: NEVER write navigator.audioSession.type. Evidence across four
+   device debug exports (v43/v45/v46/v47): every run that set a
+   non-auto type had broken speech (intro swallowed, encourage cut or
+   never started); v47 with transient and NO music was fully silent
+   (intro x3 swallowed, encourage x2 start-by-missed, beat ctx stuck
+   suspended, beatsScheduled=0). Old run.html never touched
+   audioSession (0 occurrences) and speech+beat worked. This shim
+   keeps the manager API for callers/diagnostics but performs ZERO
+   writes; current() is read-only. Tradeoff, honestly: under the
+   default (auto) category the iPhone silent switch may affect beat
+   and voice. Survival of speech/beat wins; radio coexistence is by
+   not seizing the session + stream zero-reload (v45) + volume duck. */
 (function(){'use strict';
 var flags={beat:false,music:false,voice:null};
-var log=[];var applied='auto';var fallback=false;
-var transitions=0,deferredCount=0,pendingTimer=null,pendingWant=null,lastDeferKey='',fallbackFor=null,rejectedFor=null;
-function runStatus(){try{return AppState.state.runStatus;}catch(e){return 'STOPPED';}}
-function runActive(){var st=runStatus();return st==='PRE_FLIGHT'||st==='RUNNING'||st==='PAUSED';}
-function speakingStarted(){
- try{return typeof VoiceApp!=='undefined'&&!!VoiceApp._cur&&!!VoiceApp._cur.onstart&&!VoiceApp._cur.done;}
- catch(e){return false;}
-}
-function desired(){
- /* v47: voice survival over duck aesthetics. v46 device: music play
-    switched transient->playback, then the radio element paused/
-    played every 0.5-1s and every long utterance died (intro x3
-    swallowed, encourage/preview cut). Old run.html never set
-    audioSession at all and speech worked. Whole run = transient
-    (ducks others, never pauses the radio, ignores silent switch);
-    playback only when stopped with own-music intent and no voice. */
- if(flags.beat||flags.voice||runActive())return 'transient';
- /* v47 adversarial: no playback at all -- switching playback->
-    transient at run start is itself a radio interruption; media
-    elements play under auto, transient covers beat/voice/run. */
- return 'auto';
-}
-function pushLog(entry){
- log.push(entry);if(log.length>200)log.splice(0,log.length-200);
-}
-function doApply(want,reason){
- var from=applied;var readback=null;fallback=false;
- try{
-  if(navigator.audioSession){
-   if(navigator.audioSession.type!==want)navigator.audioSession.type=want;
-   readback=navigator.audioSession.type;
-   if(readback!==want&&want==='transient'){
-    fallback=true;
-    try{navigator.audioSession.type='playback';readback=navigator.audioSession.type;}catch(e){}
-   }
-  }
- }catch(e){readback='error:'+(e&&e.name||e);}
- applied=readback||want;
- fallbackFor=fallback?want:null;
- rejectedFor=(readback&&readback!==want&&!fallback)?want:null;
- if(from!==applied){
-  transitions++;
-  pushLog({at:Date.now(),from:from,desired:want,applied:applied,fallback:fallback,
-   reason:reason||'',runStatus:runStatus(),
-   flags:{beat:flags.beat,music:flags.music,voice:flags.voice}});
- }
- return applied;
-}
-function schedule(want,reason,delay,why){
- pendingWant=want;
- if(pendingTimer)clearTimeout(pendingTimer);
- var key=want+'|'+why;
- if(key!==lastDeferKey){lastDeferKey=key;deferredCount++;
-  pushLog({at:Date.now(),from:applied,desired:want,applied:applied,deferred:why,
-   reason:reason||'',runStatus:runStatus(),
-   flags:{beat:flags.beat,music:flags.music,voice:flags.voice}});}
- pendingTimer=setTimeout(function(){
-  pendingTimer=null;lastDeferKey='';
-  /* re-derive: intent may have flapped back during the wait */
-  apply((reason||'')+':deferred-'+why);
- },delay);
-}
-function apply(reason){
- var want=desired();
- /* transient rejected -> playback fallback satisfies the intent;
-    do not rewrite type on every watchdog sync */
- if(fallbackFor===want&&applied==='playback')return applied;
- if(rejectedFor===want)return applied; /* v45: a type iOS rejected is not rewritten every watchdog sync */
- if(want===applied){pendingWant=null;if(pendingTimer){clearTimeout(pendingTimer);pendingTimer=null;}lastDeferKey='';return applied;}
- /* never switch type under a started utterance (v43 kill pattern) */
- if(speakingStarted()){schedule(want,reason,700,'speaking');return applied;}
- /* downgrade hysteresis while a run is active: music paused flaps
-    and voice-end must not bounce playback<->transient<->auto */
- var downgrade=(applied==='playback'&&want!=='playback')||(applied==='transient'&&want==='auto');
- if(downgrade&&runActive()&&!/stop|release|end-run/.test(reason||'')){
-  schedule(want,reason,4000,'hysteresis');return applied;
- }
- pendingWant=null;if(pendingTimer){clearTimeout(pendingTimer);pendingTimer=null;}lastDeferKey='';
- return doApply(want,reason);
-}
-function sync(reason){
- try{
-  var st=runStatus();
-  var p=(typeof AppState!=='undefined'&&AppState.state.profiles)?(AppState.state.profiles[AppState.state.activeP]||{}):{};
-  flags.beat=(st==='RUNNING'&&p.beatOn!==false&&typeof AudioApp!=='undefined'&&!!AudioApp.isPlaying);
-  var m=(window.RunProMusic&&RunProMusic.getAudioState)?RunProMusic.getAudioState():null;
-  /* v44: sticky music intent -- instantaneous paused flapping of the
-     radio element must not drive session transitions */
-  flags.music=!!(m&&m.playIntent);
-  if(typeof VoiceApp!=='undefined'&&VoiceApp.state!=='SPEAKING'&&!(VoiceApp.q&&VoiceApp.q.length))flags.voice=null;
- }catch(e){}
- return apply(reason||'sync');
-}
+function current(){try{return (navigator.audioSession&&navigator.audioSession.type)||'auto';}catch(e){return 'auto';}}
 window.__runproAudioSession={
- setBeat:function(on,reason){flags.beat=!!on;return apply(reason||'beat');},
- setMusic:function(on,reason){flags.music=!!on;return apply(reason||'music');},
- setVoice:function(mode,reason){flags.voice=mode||null;return apply(reason||'voice');},
- release:function(reason){flags.beat=false;flags.music=false;flags.voice=null;return apply(reason||'release');},
- sync:sync,apply:apply,desired:desired,
- current:function(){try{return (navigator.audioSession&&navigator.audioSession.type)||applied;}catch(e){return applied;}},
+ setBeat:function(on){flags.beat=!!on;return current();},
+ setMusic:function(on){flags.music=!!on;return current();},
+ setVoice:function(mode){flags.voice=mode||null;return current();},
+ release:function(){flags.beat=false;flags.music=false;flags.voice=null;return current();},
+ sync:function(){return current();},apply:function(){return current();},
+ desired:function(){return 'auto';},
+ current:current,
  flags:function(){return{beat:flags.beat,music:flags.music,voice:flags.voice};},
- log:function(){return log.slice();},
- stats:function(){return{transitions:transitions,deferred:deferredCount,applied:applied,pendingWant:pendingWant};}
+ log:function(){return[];},
+ stats:function(){return{transitions:0,deferred:0,applied:current(),pendingWant:null,writes:0};}
 };
-/* legacy entry: assert the session appropriate to current intent;
-   NEVER force playback (v6 overwrite removed in v44) */
-window.__runproAssertPlaybackSession=function(){try{return sync('legacy-assert')!=='auto';}catch(e){return false;}};
+/* legacy assert: deliberately asserts nothing (v48) */
+window.__runproAssertPlaybackSession=function(){return false;};
 })();
 </script>
 <style id="runpro-v40-inline-css">
@@ -3096,20 +2999,38 @@ class AudioEngine {
         this.gunFired = false; this.heartbeatNextTime = 0;
         this.resetTimer = null;
     }
+    _resumeSync(source) {
+        /* v48: resume() MUST be called synchronously inside the user
+           gesture call stack; result logged for debug export. */
+        if (!this.ctx) return null;
+        let before = this.ctx.state, entry = { at: Date.now(), source: source || '', before, afterSync: null, settled: null };
+        try {
+            const p = this.ctx.resume();
+            entry.afterSync = this.ctx.state;
+            if (p && p.then) p.then(() => { entry.settled = this.ctx ? this.ctx.state : null; },
+                                     (e) => { entry.settled = 'rejected:' + (e && e.name || e); });
+        } catch(e) { entry.afterSync = 'throw:' + (e && e.name || e); }
+        try { (window.__runproCtxResumeLog = window.__runproCtxResumeLog || []).push(entry);
+              if (window.__runproCtxResumeLog.length > 80) window.__runproCtxResumeLog.splice(0, window.__runproCtxResumeLog.length - 80); } catch(e) {}
+        return entry;
+    }
     unlock() {
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
         if (this.ctx && this.ctx.state !== 'closed' && this.ctx.state !== 'interrupted' && this.masterGain && this.duckGain) {
             this.isUnlocked = true;
-            if (this.ctx.state === 'suspended') { try { window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); const p=this.ctx.resume(); p?.catch?.(()=>{}); } catch(_){} }
+            if (this.ctx.state === 'suspended') this._resumeSync('unlock-existing');
             return true;
         }
         try {
-            clearTimeout(this.pollTimer); this.pollTimer=null; window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession();
+            clearTimeout(this.pollTimer); this.pollTimer=null;
             this.ctx = new AC(); this.duckGain = this.ctx.createGain(); this.masterGain = this.ctx.createGain();
             this.duckGain.connect(this.masterGain); this.masterGain.connect(this.ctx.destination);
             this.masterGain.gain.value = this.isMuted ? 0 : 1; this.duckGain.gain.value = 1; /* v29 beat never ducked */
             const osc=this.ctx.createOscillator(), silent=this.ctx.createGain(); silent.gain.value=0;
             osc.connect(silent); silent.connect(this.masterGain); osc.start(); osc.stop(this.ctx.currentTime+.01);
+            /* v48: old code never resumed a freshly created ctx; on
+               iOS 27.2.1 it stayed suspended all run (beatsScheduled=0) */
+            if (this.ctx.state !== 'running') this._resumeSync('unlock-new');
             this.isUnlocked=true; this.gunFired=false; this.nextNoteTime=this.ctx.currentTime+.05; return true;
         } catch(e) { this.isUnlocked=false; this.ctx=null; this.masterGain=null; this.duckGain=null; return false; }
     }
@@ -3160,7 +3081,7 @@ class AudioEngine {
     setBeatMute(mute) { this.isBeatMuted = mute; }
     start(bpm) {
         if (!this.isUnlocked) this.unlock(); this.bpm = bpm || 120; this.isArmed = true; this.gunFired = false; try { window.__runproBeatIntent = true; } catch (e) {}
-        if (this.isPlaying) return; this.isPlaying = true; if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') { window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); this.ctx.resume(); } /* v5 S1 + v6 S4 */
+        if (this.isPlaying) return; this.isPlaying = true; if (this.ctx && this.ctx.state !== 'running') this._resumeSync('beat-start'); /* v48 */
         let now = this.ctx.currentTime; this.audioStartTime = now; this.nextNoteTime = now + 0.05; this.heartbeatNextTime = now + 0.5; this.beatCount = 0;
         this.scheduler();
     }
@@ -3232,7 +3153,7 @@ const recoverRunAudio=async(userGesture=false)=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden){_runproAudioWasHidden=true;if(window.__runproOnPageHidden)window.__runproOnPageHidden();}else if(_runproAudioWasHidden){_runproAudioWasHidden=false;}});
 window.addEventListener('pageshow',()=>{});
 window.addEventListener('focus',()=>{});
-['pointerdown','touchstart'].forEach(ev=>document.addEventListener(ev,()=>{try{if(typeof window.__runproResumeBeatFromGesture==='function')window.__runproResumeBeatFromGesture('tap');else if(AudioApp.ctx?.state!=='running')recoverRunAudio(true)}catch(_){}},{capture:true,passive:true}));
+['pointerdown','touchstart'].forEach(ev=>document.addEventListener(ev,()=>{try{/* v48: synchronous resume inside the gesture, before any async recovery */ if(AudioApp.ctx&&AudioApp.ctx.state!=='running')AudioApp._resumeSync('gesture'); else if(!AudioApp.ctx&&(AppState.state.runStatus==='RUNNING'||AppState.state.runStatus==='PRE_FLIGHT'))AudioApp.unlock(); if(typeof window.__runproResumeBeatFromGesture==='function')window.__runproResumeBeatFromGesture('tap');else if(AudioApp.ctx?.state!=='running')recoverRunAudio(true)}catch(_){}},{capture:true,passive:true}));
 
 class PhysioEngine {
     static sanitize(raw, hwBound = null) {
@@ -3754,22 +3675,10 @@ class VoicePlayer {
             audioSession: (window.__runproAudioSession ? __runproAudioSession.current() : null) };
     }
     unlock() {
-        /* v40: empty utterance still grabs the iOS audio session and can
-           re-interrupt the radio; throttle and respect voice-off */
-        let nowU = Date.now();
-        if (nowU - (this._lastUnlockAt || 0) < 10000) return;
-        try { let pp = AppState.state.profiles[AppState.state.activeP];
-            if (pp && pp.voiceOn === false) return; } catch(e) {}
-        /* v44: empty unlock utterance in the same tick as the intro
-           swallowed it on device; never unlock around real speech */
-        if (this._cur || this.q.length) return;
-        try { if (AppState.state.runStatus === 'PRE_FLIGHT') return; } catch(e) {}
-        if (this._preflight && !this._preflight.settled) return;
-        if (this.synth && !this.synth.speaking && !this.synth.pending && this.state === 'IDLE') {
-            this._lastUnlockAt = nowU;
-            let d = this._newDiag('unlock', '', '', null); d.state = 'COMPLETED'; d.speakAt = Date.now(); d.onendAt = Date.now();
-            let u = new SpeechSynthesisUtterance(''); u.volume = 0; this.synth.speak(u);
-        }
+        /* v48: empty unlock utterance REMOVED. It grabbed the iOS
+           speech queue right before the intro in every silent run;
+           old run.html spoke real text directly. No-op by design. */
+        return;
     }
     unstick() { /* v35: sole resume() owner (was v2 keep-alive + v29 watchdog) */
         if (this.state === 'SPEAKING' && this.synth && this.synth.paused) { try { this.synth.resume(); } catch(e) {} return true; }
@@ -3821,7 +3730,7 @@ class VoicePlayer {
             (terminalState === 'FAILED' && (reason === 'swallowed' || reason === 'utterance-error'));
         if (!fail) return;
         this._consecFail++;
-        let to = this._consecFail >= 2 ? 'dead' : 'degraded';
+        let to = 'degraded'; /* v48: never permanently dead; each minute tries independently */
         if (to !== this._health)
             this._channelEvent('health', { from: this._health, to, reason: reason || terminalState,
                 consecFail: this._consecFail, flags: this._osFlags() });
@@ -3844,7 +3753,7 @@ class VoicePlayer {
             if (this._probeLog.length > 40) this._probeLog.splice(0, this._probeLog.length - 40);
             if (ok) { this._health = 'healthy'; this._consecFail = 0; }
             else {
-                this._health = 'dead';
+                this._health = 'degraded'; /* v48 */
                 try { if (typeof NotificationManager !== 'undefined')
                     NotificationManager.show(zh ? '語音仍無法播放，請再切換一次或重開頁面'
                         : 'Voice still cannot play. Toggle again or reload the page.', true); } catch(e) {}
@@ -4477,7 +4386,9 @@ class VoicePlayer {
             let activeLang = String(job.lang || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
             let profile = AppState.state.profiles[AppState.state.activeP] || {};
             let style = TTS_STYLES[profile.ttsStyle || 'default'] || TTS_STYLES.default, customRate = Number(profile.ttsRate);
-            let rate = Number.isFinite(customRate) ? Utils.clamp(customRate, .5, 2) : (style.rate == null ? 1.08 : style.rate);
+            let rate = Number.isFinite(customRate) ? Utils.clamp(customRate, .5, 2) : (style.rate == null ? 1.0 : style.rate);
+            /* v48: legacy stored default 1.08 with default style -> 1.0 */
+            if ((profile.ttsStyle || 'default') === 'default' && rate === 1.08 && !(job.voiceOverride && Number.isFinite(job.voiceOverride.rate))) rate = 1.0;
             if (job.voiceOverride && Number.isFinite(job.voiceOverride.rate)) rate = job.voiceOverride.rate;
             job.expectedMs = this._expectedMs(job.txt, activeLang, rate);
             const finish = (terminalState, ok, reason) => {
@@ -4542,12 +4453,18 @@ class VoicePlayer {
                     let remembered = activeLang === 'zh' ? profile.voiceZh : profile.voiceEn;
                     selected = TTSVoiceUtil.find(remembered, activeLang);
                     if (!selected) { let voices = this.synth.getVoices(); selected = voices.find(x => (activeLang === 'zh' ? TTSVoiceUtil.isZh(x) : TTSVoiceUtil.isEn(x)) && (x.name.includes('Siri') || x.name.includes('Google'))) || null; }
+                    /* v48: always name a voice object when one exists;
+                       '(system default)' in every silent-run diag */
+                    if (!selected) { try { let cands = TTSVoiceUtil.list(activeLang);
+                        let wantLang = activeLang === 'zh' ? 'zh-tw' : 'en-us';
+                        selected = cands.find(x => (x.lang || '').toLowerCase().replace(/_/g,'-') === wantLang && x.localService)
+                            || cands.find(x => x.localService) || cands[0] || null; } catch(e) {} }
                 }
-                if (selected) msg.voice = selected;
+                if (selected) { try { msg.voice = selected; } catch(e) { selected = null; } } /* v48 */
                 msg.rate = rate;
                 if (job.voiceOverride && job.voiceOverride.pitch != null) { msg.pitch = job.voiceOverride.pitch; msg.volume = job.voiceOverride.volume; }
                 else if (style.rate != null) { msg.pitch = style.pitch; msg.volume = style.volume; }
-                if (job.diag) { job.diag.voiceName = selected ? selected.name : '(system default)'; job.diag.lang = msg.lang; job.diag.rate = rate; }
+                if (job.diag) { job.diag.voiceName = selected ? selected.name : '(system default)'; job.diag.lang = msg.lang; job.diag.rate = rate; job.diag.speakSource = job.category + (job.preflightIntro ? ':intro' : '') + ':attempt' + attempt; }
                 const live = () => !job.done && this._cur === job && job.attempt === attempt;
                 /* v37: start source + latency segments recorded in
                    _recordStart; late/stale callbacks leave evidence
@@ -6083,7 +6000,11 @@ class AppController {
         setupFab('btnFabLeft', 'left'); setupFab('btnFabRight', 'right');
 
         const btnStart = document.getElementById('btnRight');
+        /* v48: create+resume ctx synchronously on pointerdown, inside
+           the gesture, before the 200ms preflight delay drops it */
+        btnStart.addEventListener('pointerdown', () => { try { AudioApp.unlock(); if (AudioApp.ctx && AudioApp.ctx.state !== 'running') AudioApp._resumeSync('start-pointerdown'); } catch(_){} }, { passive: true });
         btnStart.addEventListener('pointerup', async () => {
+            try { AudioApp.unlock(); if (AudioApp.ctx && AudioApp.ctx.state !== 'running') AudioApp._resumeSync('start-pointerup'); } catch(_){}
             if(screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(()=>{});
             let vL = document.getElementById('wakeLockVideo');
             if (vL) {
@@ -6092,7 +6013,7 @@ class AppController {
                     if (wakePlay && typeof wakePlay.catch === 'function') wakePlay.catch(() => {});
                 } catch (_) {}
             }
-            VoiceApp.unlock(); this.charts.teardown(); AudioApp.unlock(); history.pushState(null, null, location.href);
+            this.charts.teardown(); history.pushState(null, null, location.href); /* v48: no empty unlock utterance */
 
             if (AppState.state.runStatus === 'RUNNING' || AppState.state.runStatus === 'PRE_FLIGHT') return;
             let p = AppState.state.profiles[AppState.state.activeP]; let dStr = i18n[p.lang] || i18n['zh']; let isMet = p.unit !== 'imperial';
@@ -13221,7 +13142,7 @@ setInterval(function(){try{
 }catch(e){}},400);
 /* old iOS without audioSession: continuous silent media loop pulls
    session to playback category (only fallback; modern iOS uses type). */
- if(!(navigator.audioSession)){try{var loop=document.createElement('audio');loop.loop=true;loop.setAttribute('playsinline','');
+ if(false){try{var loop=document.createElement('audio'); /* v48 disabled: silent loop seizes playback category like a session write */loop.loop=true;loop.setAttribute('playsinline','');
   loop.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
   /* v40: silent loop only while run/music intent is active; a
      continuous loop holds the playback category and kills the radio */
@@ -14031,7 +13952,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v47',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v48',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -14047,7 +13968,9 @@ window.__RUNPRO_V38__={VERSION:'38.0',
             return d.queuedAt >= session.armedAt - 1000;
           }),
           cancelLog: VoiceApp.cancelLogSnapshot(), channelLog: VoiceApp._channelLog.slice(), toggleLog: VoiceApp._toggleLog.slice(), probeLog: VoiceApp._probeLog.slice(), audioSessionLog: (window.__runproAudioSession ? __runproAudioSession.log() : []),
-          returnLog: VoiceApp.returnLogSnapshot()
+          returnLog: VoiceApp.returnLogSnapshot(),
+          ctxResumeLog: (window.__runproCtxResumeLog || []).slice(),
+          sessionWrites: (window.__runproAudioSession ? __runproAudioSession.stats().writes : null)
         };
       } catch (e) {}
       try {
