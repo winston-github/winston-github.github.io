@@ -9,36 +9,63 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Pro Treadmill OS - Tactical Edition (v18.0 / runpro_v18 save-race-rename-gethist)</title>
-<script id="runpro-v48-no-session">
-/* v48: NEVER write navigator.audioSession.type. Evidence across four
-   device debug exports (v43/v45/v46/v47): every run that set a
-   non-auto type had broken speech (intro swallowed, encourage cut or
-   never started); v47 with transient and NO music was fully silent
-   (intro x3 swallowed, encourage x2 start-by-missed, beat ctx stuck
-   suspended, beatsScheduled=0). Old run.html never touched
-   audioSession (0 occurrences) and speech+beat worked. This shim
-   keeps the manager API for callers/diagnostics but performs ZERO
-   writes; current() is read-only. Tradeoff, honestly: under the
-   default (auto) category the iPhone silent switch may affect beat
-   and voice. Survival of speech/beat wins; radio coexistence is by
-   not seizing the session + stream zero-reload (v45) + volume duck. */
+<script id="runpro-v52-playback-session">
+/* v52: SINGLE stable playback write, overturning v48 zero-write.
+   v51 device: intro + :10 encouragement COMPLETED in code and
+   beatsScheduled=175, yet Liu heard silence; cadence sound only
+   appeared after playing music (media element). Classic iOS
+   auto/ambient category under the silent switch: WebAudio + TTS
+   muted, media element not muted and wakes the route. Liu hard
+   requirement: voice/beat/music must not change with the silent
+   switch -- only 'playback' gives that.
+   Difference vs v40-v47 (which broke speech): write ONCE inside
+   the start gesture, then NEVER switch -- no transient/playback
+   flapping, no writes around speak(), dual yield + no-repeat
+   already in place. Single variable, device-decidable.
+   Tradeoff, honestly: playback is non-mixing and may pause other
+   apps' audio; in-page music/radio share this page's element.
+   Silent-switch immunity (hard requirement) wins.
+   Re-write only if a later user gesture finds the value no
+   longer 'playback' (e.g. OS reset after backgrounding). */
 (function(){'use strict';
 var flags={beat:false,music:false,voice:null};
+var writes=0,log=[];
 function current(){try{return (navigator.audioSession&&navigator.audioSession.type)||'auto';}catch(e){return 'auto';}}
+function assertPlayback(source){
+ var before=current();
+ /* v52 gate: legacy callers (unlock/ctx-resume/visibility/beat
+    recovery) must NOT write -- that was v40-47 flapping. Only the
+    start gesture (and gesture refill after an OS reset) writes. */
+ if(source!=='start-pointerdown'&&source!=='start-pointerup'&&source!=='gesture-refill'){
+  if(before!=='playback')log.push({at:Date.now(),ev:'ignored-legacy',source:source||null,before:before});
+  return before==='playback';
+ }
+ if(before==='playback')return true; /* already set: zero writes */
+ if(!navigator.audioSession){log.push({at:Date.now(),ev:'unsupported',source:source||null,before:before});return false;}
+ try{
+  navigator.audioSession.type='playback';writes++;
+  log.push({at:Date.now(),ev:'write',source:source||null,before:before,after:current(),writes:writes});
+  return current()==='playback';
+ }catch(e){
+  log.push({at:Date.now(),ev:'write-failed',source:source||null,before:before,error:String(e&&e.name||e)});
+  return false;
+ }
+}
 window.__runproAudioSession={
+ /* intent setters NEVER write (v52): one stable value all run */
  setBeat:function(on){flags.beat=!!on;return current();},
  setMusic:function(on){flags.music=!!on;return current();},
  setVoice:function(mode){flags.voice=mode||null;return current();},
  release:function(){flags.beat=false;flags.music=false;flags.voice=null;return current();},
  sync:function(){return current();},apply:function(){return current();},
- desired:function(){return 'auto';},
+ desired:function(){return 'playback';},
  current:current,
+ assertPlayback:assertPlayback,
  flags:function(){return{beat:flags.beat,music:flags.music,voice:flags.voice};},
- log:function(){return[];},
- stats:function(){return{transitions:0,deferred:0,applied:current(),pendingWant:null,writes:0};}
+ log:function(){return log.slice();},
+ stats:function(){return{transitions:writes,deferred:0,applied:current(),pendingWant:null,writes:writes};}
 };
-/* legacy assert: deliberately asserts nothing (v48) */
-window.__runproAssertPlaybackSession=function(){return false;};
+window.__runproAssertPlaybackSession=assertPlayback;
 })();
 </script>
 <style id="runpro-v40-inline-css">
@@ -3153,7 +3180,7 @@ const recoverRunAudio=async(userGesture=false)=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden){_runproAudioWasHidden=true;if(window.__runproOnPageHidden)window.__runproOnPageHidden();}else if(_runproAudioWasHidden){_runproAudioWasHidden=false;}});
 window.addEventListener('pageshow',()=>{});
 window.addEventListener('focus',()=>{});
-['pointerdown','touchstart'].forEach(ev=>document.addEventListener(ev,()=>{try{/* v48: synchronous resume inside the gesture, before any async recovery */ if(AudioApp.ctx&&AudioApp.ctx.state!=='running')AudioApp._resumeSync('gesture'); else if(!AudioApp.ctx&&(AppState.state.runStatus==='RUNNING'||AppState.state.runStatus==='PRE_FLIGHT'))AudioApp.unlock(); if(typeof window.__runproResumeBeatFromGesture==='function')window.__runproResumeBeatFromGesture('tap');else if(AudioApp.ctx?.state!=='running')recoverRunAudio(true)}catch(_){}},{capture:true,passive:true}));
+['pointerdown','touchstart'].forEach(ev=>document.addEventListener(ev,()=>{try{/* v52: refill playback only if OS reset it; assert is zero-write when already playback */ if(window.__runproAudioSession&&__runproAudioSession.stats().writes>0&&__runproAudioSession.current()!=='playback')__runproAssertPlaybackSession('gesture-refill'); /* v48: synchronous resume inside the gesture, before any async recovery */ if(AudioApp.ctx&&AudioApp.ctx.state!=='running')AudioApp._resumeSync('gesture'); else if(!AudioApp.ctx&&(AppState.state.runStatus==='RUNNING'||AppState.state.runStatus==='PRE_FLIGHT'))AudioApp.unlock(); if(typeof window.__runproResumeBeatFromGesture==='function')window.__runproResumeBeatFromGesture('tap');else if(AudioApp.ctx?.state!=='running')recoverRunAudio(true)}catch(_){}},{capture:true,passive:true}));
 
 class PhysioEngine {
     static sanitize(raw, hwBound = null) {
@@ -6084,9 +6111,9 @@ class AppController {
         /* v48: create+resume ctx synchronously on pointerdown, inside
            the gesture, before the 200ms preflight delay drops it */
         btnStart.addEventListener('pointercancel', () => { window.__runproDebugSuppressStart = false; }, { passive: true }); /* v49: never eat the next tap */
-        btnStart.addEventListener('pointerdown', () => { try { AudioApp.unlock(); if (AudioApp.ctx && AudioApp.ctx.state !== 'running') AudioApp._resumeSync('start-pointerdown'); } catch(_){} }, { passive: true });
+        btnStart.addEventListener('pointerdown', () => { try { window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession('start-pointerdown'); AudioApp.unlock(); if (AudioApp.ctx && AudioApp.ctx.state !== 'running') AudioApp._resumeSync('start-pointerdown'); } catch(_){} }, { passive: true });
         btnStart.addEventListener('pointerup', async () => {
-            try { AudioApp.unlock(); if (AudioApp.ctx && AudioApp.ctx.state !== 'running') AudioApp._resumeSync('start-pointerup'); } catch(_){}
+            try { window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession('start-pointerup'); AudioApp.unlock(); if (AudioApp.ctx && AudioApp.ctx.state !== 'running') AudioApp._resumeSync('start-pointerup'); } catch(_){}
             /* v49: debug long-press release must NOT start the run.
                Arming consumed the gesture; the intro speak then fell
                outside the iOS gesture-activation window and was
@@ -8105,8 +8132,8 @@ function yieldForVoice(category){
   if(voiceYield){
     if(playIntent&&!audio.paused&&!audio.ended){
       try{audio.pause()}catch(e){}
-      logYield('repause',{category,stream:voiceYield.stream,settleMs:250});
-      return 250;
+      logYield('repause',{category,stream:voiceYield.stream,settleMs:800});
+      return 800; /* v52: 250ms was not enough on device (:70 died char2) */
     }
     return 0;
   }
@@ -8116,17 +8143,18 @@ function yieldForVoice(category){
   voiceYieldResumeAttempts=0;clearTimeout(voiceYieldResumeTimer);
   if(wasPlaying){
     try{audio.pause()}catch(e){}
-    logYield('pause',{category,stream,settleMs:250,src:voiceYield.src});
-    return 250;
+    logYield('pause',{category,stream,settleMs:800,src:voiceYield.src});
+    return 800; /* v52 settle */
   }
   logYield('yield-already-paused',{category,stream,settleMs:0,src:voiceYield.src});
   return 0;
 }
 function scheduleYieldResumeRetry(){
+  if(voiceYieldResumeTimer)return; /* v52: failed+unverified dedupe */
   clearTimeout(voiceYieldResumeTimer);
   const delays=[2000,5000,12000];
   if(voiceYieldResumeAttempts>=delays.length){logYield('resume-gave-up',{attempts:voiceYieldResumeAttempts});return}
-  voiceYieldResumeTimer=setTimeout(()=>{
+  voiceYieldResumeTimer=setTimeout(()=>{voiceYieldResumeTimer=null;
     if(!playIntent||manualStreamStop||cur<0||!audio.paused||voiceBusy()||document.hidden)return;
     try{const st=typeof AppState!=='undefined'&&AppState.state.runStatus;
       if(st!=='RUNNING'&&st!=='PRE_FLIGHT')return;}catch(e){}
@@ -8150,6 +8178,21 @@ function releaseVoiceYield(reason){
   if(audio.ended){logYield('resume-skipped-ended',{reason,stream:y.stream,srcSame});return true}
   if(!audio.paused){logYield('already-playing',{reason,stream:y.stream,srcSame});return true}
   logYield('resume',{reason,stream:y.stream,srcSame,heldMs:Date.now()-y.at});
+  /* v52: verify resume truly happened. v51 final state was paused
+     with playIntent true -- UI pretended playing. Confirm via
+     'playing' event; still paused after 1.2s = unverified, icon
+     back to PLAY, backoff retry. */
+  let verified=false;
+  const onPlaying=()=>{verified=true;audio.removeEventListener('playing',onPlaying);
+    logYield('resume-verified',{stream:y.stream,srcSame});icon.innerHTML=PAUSE;};
+  audio.addEventListener('playing',onPlaying);
+  setTimeout(()=>{audio.removeEventListener('playing',onPlaying);
+    if(!verified&&audio.paused&&playIntent&&!manualStreamStop&&!voiceBusy()&&!document.hidden){
+      logYield('resume-unverified',{stream:y.stream,srcSame});
+      icon.innerHTML=PLAY; /* never pretend */
+      scheduleYieldResumeRetry();
+      if(y.stream)scheduleStreamRecovery();
+    }},1200);
   try{
     const pr=audio.play();
     if(pr&&pr.catch)pr.catch(err=>{
@@ -14190,7 +14233,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v51',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v52',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -14213,6 +14256,8 @@ window.__RUNPRO_V38__={VERSION:'38.0',
           musicSwitchLog: (window.__runproMusicSwitchLog || []).slice(),
           voiceMusicYieldLog: (window.__runproVoiceMusicYieldLog || []).slice(),
           beatYieldLog: (window.__runproBeatYieldLog || []).slice(),
+          audioSessionWrites: (window.__runproAudioSession ? __runproAudioSession.stats().writes : null),
+          silentSwitchNote: 'program cannot detect the iPhone silent switch; if code completed but nothing was audible, report switch position (orange=on)',
           sessionWrites: (window.__runproAudioSession ? __runproAudioSession.stats().writes : null)
         };
       } catch (e) {}
