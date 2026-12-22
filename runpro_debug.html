@@ -4112,12 +4112,22 @@ class VoicePlayer {
             window.RunProMusic?.yieldForVoice?.(job.category) || 0; } catch(e) {}
         if (job.diag && job._musicYieldSettleMs)
             job.diag.musicYieldSettleMs = job._musicYieldSettleMs;
+        /* v51: beat yields too. v50 device: music never played, yet
+           encouragement died at char 2/3 while the 169bpm oscillator
+           grid was scheduling; intro (no beat) completed. Stop new
+           beat nodes before speak; flash keeps the grid. */
+        job._beatYieldSettleMs = 0;
+        try { job._beatYieldSettleMs =
+            window.__runproBeatYield?.acquire?.(job.category) || 0; } catch(e) {}
+        if (job.diag && job._beatYieldSettleMs)
+            job.diag.beatYieldSettleMs = job._beatYieldSettleMs;
         return this._duckToken;
     }
     _syncDuckForCur(job) {
         if (!this.duckLock || this._duckOwnerId !== job.id) { this._acquireDuck(job); return; }
         try { window.RunProMusic?.setDuck(true); } catch(e) {}
         try { window.RunProMusic?.yieldForVoice?.(job.category); } catch(e) {} /* v50 re-pause if system unpaused */
+        try { window.__runproBeatYield?.acquire?.(job.category); } catch(e) {} /* v51 */
     }
     releaseDuck(token) {
         if (token != null && token !== this._duckToken) return false; /* stale owner */
@@ -4125,13 +4135,20 @@ class VoicePlayer {
            beat/music/auto base so the radio resumes immediately */
         try { if (window.__runproAudioSession && !this._cur && !this.q.length)
             __runproAudioSession.setVoice(null, 'voice-end'); } catch(e) {}
-        if (!this.duckLock) return false;
+        if (!this.duckLock) { /* v51: yields release even if duck already gone */
+            try { if (!this._cur && !this.q.length) {
+                window.RunProMusic?.releaseVoiceYield?.('voice-idle');
+                window.__runproBeatYield?.release?.('voice-idle'); } } catch(e) {}
+            return false; }
         this.duckLock = false; this._duckOwnerId = null; clearTimeout(this.duckTimeout);
         try { window.RunProMusic?.setDuck(false); } catch(e) {} /* beat never ducked */
         /* v50: resume music only when voice is truly idle -- segment
            gaps and queued groups keep the music paused. */
         try { if (!this._cur && !this.q.length)
             window.RunProMusic?.releaseVoiceYield?.('voice-idle'); } catch(e) {}
+        /* v51: beat resumes on the next grid boundary, phase intact */
+        try { if (!this._cur && !this.q.length)
+            window.__runproBeatYield?.release?.('voice-idle'); } catch(e) {}
         return true;
     }
     _forceReleaseDuck() { this._duckToken++; return this.releaseDuck(); }
@@ -4522,6 +4539,9 @@ class VoicePlayer {
                 let yieldSettle = job._musicYieldSettleMs || 0;
                 try { yieldSettle = Math.max(yieldSettle,
                     window.RunProMusic?.yieldForVoice?.(job.category) || 0); } catch(e) {}
+                /* v51: dual yield settle = max(music, beat) */
+                try { yieldSettle = Math.max(yieldSettle, job._beatYieldSettleMs || 0,
+                    window.__runproBeatYield?.acquire?.(job.category) || 0); } catch(e) {}
                 if (yieldSettle > 0) gap = Math.max(gap, yieldSettle);
                 if (job.diag && yieldSettle) job.diag.musicYieldSettleMs = yieldSettle;
                 let guardMs = (window.__runproMusicGuardUntil || 0) - Date.now();
@@ -4592,13 +4612,15 @@ class VoicePlayer {
                    boundary ever fired (killed at char 3 looks identical) */
                 let nearEnd = (progress != null && progress >= (strict ? 0.92 : 0.8)) ||
                     (!_noBoundary && elapsed >= (job.expectedMs || 8000) * (strict ? 0.98 : 0.85));
-                /* v46: encouragement re-speaks the whole sentence once
-                   too (Liu: 3-4 chars then cut, every slot, while music
-                   played). One retry only; a second stall ends fast. */
-                let willRetry = !nearEnd &&
-                    (job.category === 'preview' || job.category === 'control' ||
-                     job.category === 'encourage') &&
-                    !job.preflightIntro && !job._killedRetry;
+                /* v51: NEVER re-speak an audible sentence. This verdict
+                   only fires after onstart/onboundary evidence, so the
+                   runner already heard the first 3-4 chars; v46-v50
+                   re-spoke the same chars and died again (Liu: cut +
+                   repeat = terrible UX, v50 device music was not even
+                   playing). Fast end, group aborted, next minute a new
+                   sentence. Only provably-not-started (verify path,
+                   no onstart/boundary, flags false) may retry. */
+                let willRetry = false;
                 if (!willRetry) clearInterval(this._stallTimer);
                 if (job.diag) job.diag.retryDecision = nearEnd ? 'onend-lost'
                     : willRetry ? 're-speak-once' : 'end-fast';
@@ -4610,17 +4632,8 @@ class VoicePlayer {
                     finish('COMPLETED', true, 'onend-lost');
                     return;
                 }
-                if ((job.category === 'preview' || job.category === 'control' ||
-                     job.category === 'encourage') &&
-                    !job.preflightIntro && !job._killedRetry) {
-                    job._killedRetry = true; job._killedRetryPending = true; job.onstart = false;
-                    if (job.diag) { job.diag.onstartAt = null; job.diag.lastBoundaryAt = null;
-                        job.diag.lastCharIndex = null; job.diag.killedRetryAt = Date.now(); }
-                    this._cancelSynth('killed-early-retry', job);
-                    this._washUntil = Date.now() + 550;
-                    setTimeout(() => { if (!job.done && this._cur === job) attemptSpeak(); }, 600);
-                    return; /* stall interval stays armed for the retry */
-                }
+                /* v51: audible-killed branch removed -- fall through to
+                   fast TIMED_OUT end below, zero repetition. */
                 this._cancelSynth('boundary-stall', job);
                 if (job.diag) job.diag.cancelReason = 'boundary-stall';
                 finish('TIMED_OUT', false, 'boundary-stall');
@@ -12678,6 +12691,10 @@ var state='OK'; /* OK | RECOVERING | NEEDS_GESTURE */
 var attempt=0,recoverTimer=null,schedTimer=null,watchTimer=null;
 var speaking=false,voiceStartedAt=0,voiceAttemptDone=false,lastPri3At=0,lastStatus='';
 var scheduledNodes=[]; /* {idx,env,atPerf} for cancellation on stop / big bpm change */
+var beatYield=null; /* v51 {at,category,cancelled} while voice owns audio */
+window.__runproBeatYieldLog=window.__runproBeatYieldLog||[];
+function logBeatYield(ev,extra){try{window.__runproBeatYieldLog.push(Object.assign({at:Date.now(),ev},extra||{}));
+ if(window.__runproBeatYieldLog.length>80)window.__runproBeatYieldLog.splice(0,window.__runproBeatYieldLog.length-80);}catch(e){}}
 var events=[];
 function ev(k,d){events.push({at:Date.now(),kind:k,detail:String(d||'')});if(events.length>300)events.shift();
  try{if(typeof logEvent==='function')logEvent('v29.'+k,d);}catch(e){}}
@@ -12768,7 +12785,10 @@ function schedulerTick(){
   if(nextIdx>grid.lastScheduled+1)grid.lastScheduled=nextIdx-1; /* skipped while down/muted */
   /* skip beats already past (ctx was down): grid continues, no backfill burst */
   while(beatPerf(nextIdx)<now+look){
-   if(beatWanted()&&A.ctx&&A.ctx.state==='running'&&!A.isMuted){
+   if(beatYield||speaking){ /* v51: voice owns audio -- zero new oscillators; speaking covers beat started mid-voice;
+      grid/flash continue, past beats are skipped, never backfilled */
+    if(beatPerf(nextIdx)<now-40)grid.lastScheduled=nextIdx;else break;
+   }else if(beatWanted()&&A.ctx&&A.ctx.state==='running'&&!A.isMuted){
     if(scheduleBeat(nextIdx))grid.lastScheduled=nextIdx;
     else if(beatPerf(nextIdx)<now-40)grid.lastScheduled=nextIdx;
     else break;
@@ -13024,7 +13044,8 @@ watchTimer=setInterval(function(){
    if(st==='RUNNING'){attempt=0;
     if(grid.active&&performance.now()-grid.lastFlashAt>2500&&grid.lastFlashAt>0)anchorGrid(nextSide(),90,grid.bpm);
     runRecovery('status-running',false);}
-   if(st==='PAUSED'||st==='STOPPED'){speaking=false;grid.active=false;cancelFutureNotes(performance.now());}
+   if(st==='PAUSED'||st==='STOPPED'){speaking=false;grid.active=false;cancelFutureNotes(performance.now());
+    if(beatYield){beatYield=null;logBeatYield('release',{reason:'status-'+st});}} /* v51 never resurrect */
    lastStatus=st;}
   if(st!=='RUNNING')return;
   /* voice state poll: catches error/never-end paths the wrappers miss */
@@ -13052,6 +13073,37 @@ watchTimer=setInterval(function(){
   }
  }catch(e){}
 },500);
+/* v51 beat yield: cancel unheard nodes, stop scheduling, keep ctx
+   running (suspend risks gesture-gated resume + phase), keep the
+   grid so flash continues and release resumes on the next boundary
+   with zero phase error. Recovery stays quiet: isPlaying/ctx/gain
+   remain healthy and flash never goes stale. */
+window.__runproBeatYield={
+ acquire:function(category){
+  if(category==='unlock')return 0;
+  if(beatYield)return 0; /* already yielded: segment gaps keep holding */
+  if(!grid.active||status()!=='RUNNING'||!beatWanted())return 0; /* intro/settings: zero delay */
+  var now=performance.now();
+  var cancelled=scheduledNodes.filter(function(n){return n.atPerf>now;}).length;
+  cancelFutureNotes(now);
+  beatYield={at:Date.now(),category:category,cancelled:cancelled};
+  logBeatYield('acquire',{category:category,cancelled:cancelled,bpm:grid.bpm,settleMs:250});
+  ev('beat.yield_acquire','cancelled='+cancelled);
+  return 250;
+ },
+ release:function(reason){
+  if(!beatYield)return false;
+  var y=beatYield;beatYield=null;
+  var now=performance.now();
+  var nextIdx=Math.ceil(beatFloatAt(now));
+  logBeatYield('release',{reason:reason,heldMs:Date.now()-y.at,cancelled:y.cancelled,
+   nextBeatIdx:nextIdx,nextBeatInMs:Math.round(beatPerf(nextIdx)-now),phaseErrorMs:0,gridActive:grid.active});
+  ev('beat.yield_release','held='+(Date.now()-y.at));
+  if(grid.active&&status()==='RUNNING')ensureScheduler(); /* next boundary, no re-anchor, no gun */
+  return true;
+ },
+ active:function(){return !!beatYield;}
+};
 window.__RUNPRO_V29__={VERSION:'30.0',counters:counters,events:events,
  state:function(){return state;},grid:function(){return {active:grid.active,bpm:grid.bpm,
    anchorBeat:grid.anchorBeat,lastScheduled:grid.lastScheduled,lastFlashed:grid.lastFlashed,
@@ -14138,7 +14190,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v50',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v51',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -14160,6 +14212,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
           persistDeferredMs: session.persistDeferredMs || 0,
           musicSwitchLog: (window.__runproMusicSwitchLog || []).slice(),
           voiceMusicYieldLog: (window.__runproVoiceMusicYieldLog || []).slice(),
+          beatYieldLog: (window.__runproBeatYieldLog || []).slice(),
           sessionWrites: (window.__runproAudioSession ? __runproAudioSession.stats().writes : null)
         };
       } catch (e) {}
