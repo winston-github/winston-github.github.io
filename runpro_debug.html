@@ -5170,7 +5170,7 @@ const DB = {
             tx.onabort = () => rej(tx.error || new Error('saveHist tx aborted'));
             const cur = st.openCursor();
             cur.onerror = () => { try{ tx.abort(); }catch(_){} };
-            cur.onsuccess = e => {
+            cur.onsuccess = e => { try{ /* v54 sync quota throw guard */
                 const c = e.target.result;
                 if(c){ const v = c.value || {};
                     if(v.runnerName === data.runnerName){ records.push({id:c.primaryKey, date:v.date});
@@ -5178,9 +5178,10 @@ const DB = {
                     c.continue(); return; }
                 if(existingId != null) return; /* already stored: idempotent retry */
                 const addReq = st.add(data);
-                addReq.onsuccess = () => { newId = addReq.result; records.push({id:newId, date:data.date});
+                    addReq.onsuccess = () => { try{ newId = addReq.result; records.push({id:newId, date:data.date});
                     if(records.length > 300){ records.sort((a,b)=>a.date-b.date);
-                        records.slice(0, records.length-300).forEach(r => { if(r.id !== newId) st.delete(r.id); }); } };
+                        records.slice(0, records.length-300).forEach(r => { if(r.id !== newId) st.delete(r.id); }); } }catch(err){ try{tx.abort();}catch(_){} rej(err); } };
+                }catch(err){ try{tx.abort();}catch(_){} rej(err); }
             };
         });
         const back = await new Promise((res,rej) => {
@@ -7170,7 +7171,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
             const b=document.getElementById('fmBrandSel');
             if(b && this.fmState.brand){ if(!Array.from(b.options).some(o=>o.value===this.fmState.brand)) b.add(new Option(this.fmState.brand,this.fmState.brand)); b.value=this.fmState.brand; this._renderFuelingStep3(); }
             const prod=(scheduledItem.product&&typeof scheduledItem.product==='object')?scheduledItem.product.en:String(scheduledItem.product||'');
-            const prodLabel=(scheduledItem.product&&typeof scheduledItem.product==='object')?scheduledItem.product[(AppState.state.profiles[AppState.state.activeP].lang==='zh')?'zh':'en']:prod;
+            const prodLabel=(scheduledItem.product&&typeof scheduledItem.product==='object')?(scheduledItem.product[(AppState.state.profiles[AppState.state.activeP].lang==='zh')?'zh':'en']||scheduledItem.product.en||scheduledItem.product.zh||''):prod; /* v54 */
             const ps=document.getElementById('fmProductSel'); if(ps&&prod){ if(!Array.from(ps.options).some(o=>o.value===prod)) ps.add(new Option(prodLabel||prod,prod)); ps.value=prod; this.fmState.product=this._getProductData(this.fmState.tab,this.fmState.brand,prod)||scheduledItem.product; }
             document.getElementById('fmVesselSel').value=this.fmState.vesselId; document.getElementById('fmMultiplier').value=this.fmState.mult; this._updateFuelingLivePanel();
         }
@@ -7264,7 +7265,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
             }
             item.executed=true; item.promptHandled=true; item.executedAt=Date.now();
             this._ingestFuel(finalType,finalBrand,finalProd,finalVal1,wVol); this._updateBatteryUI();
-            let fullName=typeof productObj==='object' ? productObj[isZh?'zh':'en'] : finalProd;
+            let fullName=typeof productObj==='object' ? (productObj[isZh?'zh':'en']||productObj.en||productObj.zh||'') : finalProd; /* v54 */
             let done=isZh?`已吃：${fullName}${wVol>0?`，配水 ${wVol} ml`:''}`:`Eaten: ${fullName}${wVol>0?`, with ${wVol} ml of water`:''}`;
             NotificationManager.showTactical(done);
             this.pendingFuelPrompt=null; this.flushProfileData(); this.persistRun(true); this.renderPreviewList(); this.closeModal('fuelingModal');
@@ -7339,7 +7340,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
                         else if(f.type==='BCAA') nStr=`<svg style="width:14px;height:14px;fill:currentColor;"><use href="#icon-dna"></use></svg> BCAA (${f.val1} g)${f.val2>0?` + ${waterSvg} ${isZh?'水':'Water'} ${f.val2}ml`:''}`;
                         else nStr=`<svg style="width:14px;height:14px;fill:currentColor;"><use href="#icon-mineral"></use></svg> ${isZh?'電解質':'Electrolytes'} (${f.val1} g)${f.val2>0?` + ${waterSvg} ${isZh?'水':'Water'} ${f.val2}ml`:''}`;
                     } else {
-                        nStr=productObj[isZh?'zh':'en'].split(' ')[0];
+                        nStr=String(productObj[isZh?'zh':'en']||productObj.en||productObj.zh||'').split(' ')[0]; /* v54 lang fallback */
                         let amtStr=['GEL','BCAA','MINERALS'].includes(f.type)?`${f.val1} g`:''; if(amtStr)nStr+=` (${amtStr})`;
                         nStr=`<svg style="width:14px;height:14px;fill:currentColor;"><use href="${iconHref}"></use></svg> ${nStr} ${wStr}`;
                     }
@@ -12969,6 +12970,9 @@ function forceRestore(source){
  return {ok:true,reason:'authority',promise:p};
 }
 function recoverMusic(reason){
+ /* v54 P1: never resurrect music while PAUSED/STOPPED (voice-end
+    backup bypassed releaseVoiceYield's deferred resume). */
+ if(!/user|toggle/.test(reason||'')&&status()!=='RUNNING'&&status()!=='PRE_FLIGHT')return;
  try{
   if(window.RunProMusic&&typeof RunProMusic.recover==='function'){
    counters.musicRecoveries++;RunProMusic.recover(reason);
@@ -14243,7 +14247,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v53',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v54',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
