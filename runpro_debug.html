@@ -1254,7 +1254,37 @@ input,select{min-width:0;max-width:100%}
 #cadVoiceBtn{min-height:44px}
 
 </style>
-</head>
+<style id="runpro-v57-style">
+/* v57 UX-high: setup content taller than viewport must scroll, not clip.
+   Root cause: .view-section is flex column; children shrank and chart
+   overflowed past the footer with scrollHeight==clientHeight. */
+#setup-view{min-height:0!important;overflow-y:auto!important;-webkit-overflow-scrolling:touch}
+#setup-view>*{flex:0 0 auto!important}
+#setup-view .chart-card{flex:0 0 auto!important}
+#run-view{min-height:0!important}
+#run-view>*{flex-shrink:0}
+/* v57 UX touch targets (reasonable, layout proportions kept) */
+.category-tabs .cat-btn{min-height:44px!important;display:inline-flex!important;align-items:center}
+.dial-btn-mini{min-height:44px!important}
+#runnerModal .seg-btn,.segmented-control .seg-btn{min-height:44px!important}
+#runnerModal .runner-tag{min-height:44px!important;display:inline-flex!important;align-items:center}
+#v10HelpBtn{min-width:44px!important;min-height:44px!important}
+.cad-side{min-height:44px!important}
+.accordion-header{min-height:44px!important}
+.v55-off{min-height:44px!important}
+/* v57 UX bottom clipping: scroll areas get bottom breathing room */
+.modal-content-scroll{padding-bottom:96px!important;scroll-padding-bottom:96px!important}
+#historyContent{padding-bottom:72px!important}
+#sumChartWrap{scroll-padding-bottom:72px!important}
+/* v57 C-13: summary wraps instead of overlapping Help at 320 EN */
+.v20-summary{white-space:normal!important}
+#notifContent{-webkit-line-clamp:4!important}
+/* v57 UX: disabled style/rate visibly disabled when coach off / grey */
+#v55AudioSettings select:disabled,#v55AudioSettings input:disabled{opacity:.38!important}
+.v55-grey .v22-switch{opacity:.45!important}
+/* v57 UX: player appearing must not shift the stats row */
+#runMusicHost{min-height:64px}
+</style></head>
 <body>
 <svg style="display:none;">
 <defs>
@@ -3025,6 +3055,10 @@ class AudioEngine {
         this.resetTimer = null;
     }
     _resumeSync(source) {
+        /* v57 P0: no ctx resume churn under a live utterance */
+        try { if (window.__runproVoiceActive && __runproVoiceActive()) {
+            if (window.__runproCtxLog) __runproCtxLog('resumeSync-deferred-voice', { source: source || '' });
+            return null; } } catch(e) {}
         /* v48: resume() MUST be called synchronously inside the user
            gesture call stack; result logged for debug export. */
         if (!this.ctx) return null;
@@ -3183,6 +3217,8 @@ window.addEventListener('focus',()=>{});
 class PhysioEngine {
     static sanitize(raw, hwBound = null) {
         let m = { ...raw };
+        /* v57 B4: corrupt/imported tTime cannot hang boot (dial max 30h) */
+        m.tTime = Math.min(1800, Math.max(1, Math.floor(+m.tTime) || 30));
         let wKG=Utils.clamp(m.weight??m.wKG??(m.gender==='M'?70:55),30,200);
         let hCm=Utils.clamp(m.height??m.hCm??(m.gender==='M'?175:160),100,250);
         let insCm=Utils.clamp(m.inseam??m.insCm??(hCm*0.45),45,120);
@@ -3649,6 +3685,7 @@ class VoicePlayer {
         try { a.ctxState = (typeof AudioApp !== 'undefined' && AudioApp.ctx) ? AudioApp.ctx.state : null; a.beatPlaying = !!(typeof AudioApp !== 'undefined' && AudioApp.isPlaying); } catch(e) {}
         try { let m = window.RunProMusic && RunProMusic.getAudioState ? RunProMusic.getAudioState() : null; if (m) { a.musicPlaying = !!m.playing; a.musicDuckFactor = m.duckFactor; a.musicPaused = !!m.paused; a.musicReadyState = m.readyState; a.musicStreamWaiting = !!m.streamWaiting; a.musicPlayIntent = !!m.playIntent; } } catch(e) {}
         try { a.runStatus = AppState.state.runStatus; a.runMs = Math.round(AppState.state.accumMs || 0); } catch(e) {}
+        try { a.beatYieldActive = !!(window.__runproBeatYield && __runproBeatYield.active()); a.voiceState = this.state; } catch(e) {} /* v57 P0 */
         try { a.sessionType = window.__runproAudioSession ? __runproAudioSession.current() : null; } catch(e) {}
         return a;
     }
@@ -4198,12 +4235,17 @@ class VoicePlayer {
         return lang === 'zh' ? `${incPart}，${spdPart}` : `${incPart}. ${spdPart}`;
     }
     _rank(category) { return { emergency: 0, control: 1, probe: 1, 'preview-tts': 1, warning: 2, preview: 3, encourage: 4, fuel: 5, suggestion: 6 }[category] ?? 6; }
-    speakText(txt, pri, langCode, cb = null, opts = null) {
+    classify(pri, cb, opts) { /* v57 C-04: single classification truth, outer gate reuses this */
         opts = opts || {};
         let category = opts.category || (pri === 3 && this._v33Encourage ? 'encourage'
             : cb ? 'control' : pri === 1 ? (opts.emergency ? 'emergency' : 'warning')
             : pri === 2 ? 'fuel' : 'suggestion');
         if (opts.emergency && category === 'warning') category = 'emergency';
+        return category;
+    }
+    speakText(txt, pri, langCode, cb = null, opts = null) {
+        opts = opts || {};
+        let category = this.classify(pri, cb, opts);
         let drop = (reason) => {
             /* v36: sustained-condition gate skips coalesce (repeatCount)
                instead of washing out the 120-entry diagnostic ring */
@@ -4242,7 +4284,7 @@ class VoicePlayer {
             return drop('hidden');
         }
         if (category === 'encourage') {
-            if (Date.now() < this._v34ReturnGateUntil) return drop('return-gate');
+            if (Date.now() < this._v34ReturnGateUntil && !opts.returnGateExempt) return drop('return-gate'); /* v57 B3 */
             if (opts.startByWall && Date.now() > opts.startByWall) return drop('start-by-missed');
             if (this.q.some(x => x.category === 'encourage') || (this._cur && this._cur.category === 'encourage')) return drop('encourage-duplicate');
         }
@@ -4837,11 +4879,14 @@ class VoicePlayer {
             let skip = (reason) => { let d = this._newDiag('encourage', text, text, { scheduledRunMs, scheduledWallMs });
                 d.state = 'SKIPPED'; d.skipReason = reason; d.onendAt = Date.now(); d.lang = ttsLang; };
             if (this._v34Catchup) return skip('catchup-replay');
-            if (Date.now() < this._v34ReturnGateUntil) return skip('return-gate');
+            /* v57 B3: fresh slot in :10-:12 window was never spoken; gate only
+               blocks zombie/duplicate sentences, not this minute's encourage */
+            let _freshSlot = secInMinute >= 10000 && secInMinute < 12000;
+            if (Date.now() < this._v34ReturnGateUntil && !_freshSlot) return skip('return-gate');
             if (secInMinute >= 12000 && opts.startByWall == null) return skip('start-by-missed'); /* no catch-up */
             this._v33Encourage = true;
             try { this.speakText(text, 3, ttsLang, null,
-                { category: 'encourage', scheduledRunMs, startByWall, scheduledWallMs }); }
+                { category: 'encourage', scheduledRunMs, startByWall, scheduledWallMs, returnGateExempt: _freshSlot }); }
             finally { this._v33Encourage = false; }
         }
     }
@@ -6168,8 +6213,8 @@ class AppController {
                    newer user pause wins over a stale resume callback. */
                 let _v34ResumeReqAt = Date.now();
                 let _v34ResumeCb = () => { if (AppState.state.runStatus === 'PAUSED' && (window.__runproV34LastPauseAt || 0) <= _v34ResumeReqAt) AppState.state.runStatus = 'RUNNING'; };
-                if (pauseDuration > 60000 && curM && curM.spd > 7.0) { VoiceApp.speakText(dStr.warn_warmup, 3, AppState.state.tempVoiceLang==='zh'||p.lang==='zh'?'zh-TW':'en-US', _v34ResumeCb); }
-                else { VoiceApp.speakText(dStr.msg_resume, 3, AppState.state.tempVoiceLang==='zh'||p.lang==='zh'?'zh-TW':'en-US', _v34ResumeCb); }
+                if (pauseDuration > 60000 && curM && curM.spd > 7.0) { VoiceApp.speakText(dStr.warn_warmup, 3, AppState.state.tempVoiceLang==='zh'||p.lang==='zh'?'zh-TW':'en-US', _v34ResumeCb, {category:'control'}); /* v57 C-04 */ }
+                else { VoiceApp.speakText(dStr.msg_resume, 3, AppState.state.tempVoiceLang==='zh'||p.lang==='zh'?'zh-TW':'en-US', _v34ResumeCb, {category:'control'}); /* v57 C-04 */ }
             } else {
                 AppState.state.remapCurve=null; /* v42: fresh run, no stale remap */ this.setFabState(p,4);this.saveData();resetRunAcc();this._updateBatteryUI();this.setFabMode('NORMAL');AppState.state.runStatus='PRE_FLIGHT';queueMicrotask(()=>{try{window.RunProMusic?.enterPreflight?.()}catch(_){}});
                 this.dials.time.forceSnap(); this.dials.dist.forceSnap();
@@ -6366,8 +6411,8 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         if (wasActive) AppState.state.activeP = Object.keys(AppState.state.profiles)[0];
         clearTimeout(this.saveDebounceTimer); let _flushOk = this.flushProfileData();
         try { let saved = JSON.parse(localStorage.getItem('pro_treadmill_v63') || 'null');
-            if (!_flushOk || (saved && saved.profiles && saved.profiles[cName])) { let p = AppState.state.profiles[AppState.state.activeP] || {}; NotificationManager.show(p.lang==='en' ? 'Runner deleted but not saved to storage; it may return after reload' : '跑者已刪除但未落盤，重新整理後可能恢復', true); }
-        } catch(_e) { let p = AppState.state.profiles[AppState.state.activeP] || {}; NotificationManager.show(p.lang==='en' ? 'Runner delete could not be verified in storage' : '跑者刪除無法驗證是否落盤', true); }
+            if (!_flushOk || (saved && saved.profiles && saved.profiles[cName])) { let p = AppState.state.profiles[AppState.state.activeP] || {}; NotificationManager.show(p.lang==='en' ? 'Runner deleted but not saved to storage; it may return after reload' : '跑者已刪除但還沒存好，重新整理後可能恢復', true); }
+        } catch(_e) { let p = AppState.state.profiles[AppState.state.activeP] || {}; NotificationManager.show(p.lang==='en' ? 'Runner delete could not be verified in storage' : '跑者刪除無法驗證是否存好', true); }
         if (wasActive) this.switchRunner(AppState.state.activeP);
         else { this.renderRunnerSelector(); this.populateRunnerForm(AppState.state.profiles[AppState.state.activeP]); this.refreshRunnerInsightPanel(); }
         return true;
@@ -6854,7 +6899,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
             VoiceApp.speakText(Utils.PRNG.get(curLang, 'warn_hr', VoiceDB[curLang].warn_hr), 1, ttsLang, null, { category: RunAcc.curHr >= pClean.mHR ? 'emergency' : 'warning', emergency: RunAcc.curHr >= pClean.mHR, warnKey: 'warn_hr', warnValue: RunAcc.curHr, warnRelease: pClean.mHR - 10, emgRelease: pClean.mHR - 5 }); /* v35: warning waits, emergency interrupts; v36: same cooldown/hysteresis gate */
         }
 
-        RunAcc.sec += dtS; if(RunAcc.samples&&RunAcc.samples.length<172800){let rr=AppState.state.snapshot[Math.min(AppState.state.snapshot.length-1,Math.floor(AppState.state.accumMs/60000))]||{};RunAcc.samples.push({s:RunAcc.samples.length,ts:Date.now(),distM:RunAcc.dKm*1000,spd:RunAcc.curSpd||rr.spd||0,inc:RunAcc.curInc||rr.inc||0,hr:RunAcc.curHr||rr.hr||0,cad:Math.round(RunAcc.lastGaitBPM||RunAcc.autoCadence||0),pwr:Math.max(0,Math.round( (PhysioEngine.sanitize(AppState.state.profiles[AppState.state.activeP]).wKG||70)*9.80665*((RunAcc.curSpd||rr.spd||0)/3.6)*(0.018+Math.max(0,RunAcc.curInc||rr.inc||0)/100)))});} RunAcc.sumSpd += RunAcc.curSpd * dtS; if(RunAcc.curSpd > RunAcc.mxS) RunAcc.mxS = RunAcc.curSpd;
+        RunAcc.sec += dtS; if(RunAcc.samples&&RunAcc.samples.length<172800){let rr=AppState.state.snapshot[Math.min(AppState.state.snapshot.length-1,Math.floor(AppState.state.accumMs/60000))]||{};RunAcc.samples.push({s:RunAcc.samples.length,ts:Date.now(),accumMs:AppState.state.accumMs, /* v57 B2 */distM:RunAcc.dKm*1000,spd:RunAcc.curSpd||rr.spd||0,inc:RunAcc.curInc||rr.inc||0,hr:RunAcc.curHr||rr.hr||0,cad:Math.round(RunAcc.lastGaitBPM||RunAcc.autoCadence||0),pwr:Math.max(0,Math.round( (PhysioEngine.sanitize(AppState.state.profiles[AppState.state.activeP]).wKG||70)*9.80665*((RunAcc.curSpd||rr.spd||0)/3.6)*(0.018+Math.max(0,RunAcc.curInc||rr.inc||0)/100)))});} RunAcc.sumSpd += RunAcc.curSpd * dtS; if(RunAcc.curSpd > RunAcc.mxS) RunAcc.mxS = RunAcc.curSpd;
         RunAcc.sumInc += RunAcc.curInc * dtS; if(RunAcc.curInc > RunAcc.mxI) RunAcc.mxI = RunAcc.curInc;
 
         RunAcc.sumHr += RunAcc.curHr * dtS; RunAcc.sumLac += RunAcc.curLac * dtS;
@@ -7474,8 +7519,9 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         let payload; try{ payload = JSON.stringify({activeP:AppState.state.activeP,profiles:AppState.state.profiles,hw:AppState.state.hw,fuelingPlans:AppState.state.fuelingPlans,lastFuelMemory:this.lastFuelMemory,schemaVersion:3}); }catch(e){ console.warn('Profile serialize failed',e); return false; }
         const write = () => { localStorage.setItem('pro_treadmill_v63',payload); return localStorage.getItem('pro_treadmill_v63') === payload; };
         try{ if(write()) return true; }catch(e){
-            try{ for(let i=localStorage.length-1;i>=0;i--){ const k=localStorage.key(i);
-                if(k && /^(runpro_music|runpro_voice_prng|runpro_v3_volume|runpro_v8_blackhole)/.test(k)) localStorage.removeItem(k); }
+            try{ let _evicted=[]; for(let i=localStorage.length-1;i>=0;i--){ const k=localStorage.key(i);
+                if(k && /^(runpro_music|runpro_voice_prng|runpro_v3_volume|runpro_v8_blackhole)/.test(k)){_evicted.push(k);localStorage.removeItem(k);} }
+                if(_evicted.length)console.warn('v57 quota self-rescue evicted cache keys',_evicted); /* v57 C-10 recorded, cache-only keys */
                 if(write()) return true; }catch(_){}
         }
         console.warn('Profile persistence failed');
@@ -7544,8 +7590,8 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     }
 
     saveRunnerModal() {
-        let name = document.getElementById('rmName').value.trim(); if(!name) return;
-        let isNew = document.querySelector('.runner-tag.add-new')?.classList.contains('active')||false; if (isNew && AppState.state.profiles[name]) return;
+        let name = document.getElementById('rmName').value.trim(); if(!name){NotificationManager.show(document.querySelector('#segLang .seg-btn.active')?.dataset.val==='en'?'Enter a runner name first':'先輸入跑者名字',true);return;} /* v57 C-10 */
+        let isNew = document.querySelector('.runner-tag.add-new')?.classList.contains('active')||false; if (isNew && AppState.state.profiles[name]){NotificationManager.show('這個名字已經有跑者了，換一個名字 / Name already exists',true);return;} /* v57 C-10 */
         let isMet = document.querySelector('#segUnit .seg-btn.active').dataset.val === 'metric'; let actP = AppState.state.profiles[AppState.state.activeP];
 
         const getV=(id,f,fallback=0)=>{let v=parseFloat(document.getElementById(id).value);return (Number.isFinite(v)?v:fallback)*f;}
@@ -7570,7 +7616,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         AppState.state.activeP=name;AppState.state.profiles[name]=p;clearTimeout(this.saveDebounceTimer);
         this.updateI18n(); this.recalc();
         if(this.flushProfileData()){ window.__runproV56SettingsSaved&&__runproV56SettingsSaved(name); if(window.__RUNPRO_V17__)window.__RUNPRO_V17__.runOps(); this.closeModal('runnerModal'); NotificationManager.show((i18n[p.lang] || i18n['zh']).warn_save, false); }
-        else { window.__runproV56SettingsSaveFailed&&__runproV56SettingsSaveFailed(); NotificationManager.show(p.lang==='en' ? 'Save failed — profile not stored. Tap Save to retry.' : '儲存失敗，資料未落盤，請再按一次儲存重試', true); }
+        else { window.__runproV56SettingsSaveFailed&&__runproV56SettingsSaveFailed(); NotificationManager.show(p.lang==='en' ? 'Save failed — profile not stored. Tap Save to retry.' : '儲存失敗，資料還沒存好，請再按一次儲存重試', true); }
     }
 
     openHistory(options={}) {
@@ -7642,7 +7688,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
             if (AppState.state.isScreenLocked) {
                 this._pendingSummary = { ms, totMs: histObj.totMs, dKm, dElev, fCal, cCal, actualAvg: histObj.actualAvg, actualMax: histObj.actualMax, isolatedZ, isolatedMatrix, pausePenalty: RunAcc.pausePenalty, fuelLog: validLogs, rawSplits: finalRawSplits };
                 let st = document.getElementById('flStatusText'); if(st) { st.textContent = d.fl_workout_complete; st.classList.add('show'); }
-            } else { this.showSummaryModal(ms, histObj.totMs, dKm, dElev, fCal, cCal, histObj.actualAvg, histObj.actualMax, isolatedZ, isolatedMatrix, RunAcc.pausePenalty, validLogs, finalRawSplits); }
+            } else { this.showSummaryModal(ms, histObj.totMs, dKm, dElev, fCal, cCal, histObj.actualAvg, histObj.actualMax, isolatedZ, isolatedMatrix, RunAcc.pausePenalty, validLogs, finalRawSplits); NotificationManager.show(p.lang==='en'?'Workout saved — summary below':'紀錄已儲存，總結在下方', false); } /* v57 UX manual-end feedback */
         } else { NotificationManager.show(d.warn_short, true); }
 
         AppState.state.fuelingPlans = {}; this.lastFuelPromptKey=''; this.fuelPromptQueue=[]; this.pendingFuelPrompt=null; this.saveData();
@@ -7758,12 +7804,12 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
   const AP=AppController.prototype;
   AP._legacyRunKeys=function(){let out=[];for(let i=0;i<localStorage.length;i++){let k=localStorage.key(i);if(k&&/^(?:runstate|run_state|run-state|treadmill_run|pro_treadmill_run|runpro_run|workout_state)(?:[_-]?(?:v|u)?\d+)?(?:[_-].*)?$/i.test(k))out.push(k)}return out};
   AP._saneRun=function(r){return !!(r&&+r.accumMs>=0&&Array.isArray(r.snapshot)&&Array.isArray(r.matrix)&&r.snapshot.length<=1800&&r.matrix.length<=1800)};
-  AP._buildLiveMeta=function(){let a={...RunAcc};delete a.samples;delete a.rawSplits;let p=AppState.state.profiles[AppState.state.activeP]||{};return{schemaVersion:RUNPRO_LIVE_SCHEMA,runStatus:AppState.state.runStatus==='PRE_FLIGHT'?'PAUSED':AppState.state.runStatus,lastTimestamp:Date.now(),activeP:AppState.state.activeP,accumMs:AppState.state.accumMs,matrix:AppState.state.matrix,snapshot:AppState.state.snapshot,acc:a,minimalVoice:AppState.state.minimalVoice,tempVoiceLang:AppState.state.tempVoiceLang,previousFabMode:AppState.state.previousFabMode,fuelLog:AppState.state.fuelLog,lastFuelPromptKey:this.lastFuelPromptKey,manualSpeedHold:this.manualSpeedHold,remapCurve:AppState.state.remapCurve||null,profileMirror:{tTime:p.tTime,spdOffset:p.spdOffset,incOffset:p.incOffset,lastProg:p.lastProg,fuelingPlans:AppState.state.fuelingPlans},musicState:window.RunProMusic?.getState?.()||null,pendingInterruption:(function(){try{return JSON.parse(localStorage.getItem('runpro_pending_interruption_v20')||'null')}catch(_){return null}})(),recoveryEvents:(window.__runproRecoveryLog||[]).slice(-50)}};
+  AP._buildLiveMeta=function(){let a={...RunAcc};delete a.samples;delete a.rawSplits;let p=AppState.state.profiles[AppState.state.activeP]||{};return{schemaVersion:RUNPRO_LIVE_SCHEMA,runStatus:AppState.state.runStatus==='PRE_FLIGHT'?'PAUSED':AppState.state.runStatus,lastTimestamp:Date.now(),activeP:AppState.state.activeP,accumMs:AppState.state.accumMs,matrix:AppState.state.matrix,snapshot:AppState.state.snapshot,acc:a,minimalVoice:AppState.state.minimalVoice,tempVoiceLang:AppState.state.tempVoiceLang,previousFabMode:AppState.state.previousFabMode,fuelLog:AppState.state.fuelLog,lastFuelPromptKey:this.lastFuelPromptKey,manualSpeedHold:this.manualSpeedHold,remapCurve:AppState.state.remapCurve||null,profileMirror:{tTime:p.tTime,spdOffset:p.spdOffset,incOffset:p.incOffset,lastProg:p.lastProg,fuelingPlans:AppState.state.fuelingPlans},musicState:window.RunProMusic?.getState?.()||null,runAudioLive:(window.__RUNPRO_V57__||window.__RUNPRO_V56__)?.current?.()||null,runAudioOwner:AppState.state.activeP, /* v57 B1 */pendingInterruption:(function(){try{return JSON.parse(localStorage.getItem('runpro_pending_interruption_v20')||'null')}catch(_){return null}})(),recoveryEvents:(window.__runproRecoveryLog||[]).slice(-50)}};
   AP.initData=async function(){let needs=true;try{let s=null;try{s=JSON.parse(localStorage.getItem('pro_treadmill_v63')||'null')}catch(_){try{const raw=localStorage.getItem('pro_treadmill_v63');if(raw&&!localStorage.getItem('pro_treadmill_v63_corrupt_backup'))localStorage.setItem('pro_treadmill_v63_corrupt_backup',raw);window.__runproV17ProfileCorrupt=true;}catch(__){}} if(s?.profiles&&Object.keys(s.profiles).length){let ps={};for(const [n,r] of Object.entries(s.profiles))ps[n]=PhysioEngine.sanitize({...r,name:n},s.hw||AppState.state.hw);AppState.batch({activeP:ps[s.activeP]?s.activeP:Object.keys(ps)[0],profiles:ps,hw:s.hw||AppState.state.hw,fuelingPlans:s.fuelingPlans||{}});this.lastFuelMemory=s.lastFuelMemory||null}else{let lang=navigator.language.includes('zh')?'zh':'en',p=PhysioEngine.sanitize({name:'Runner',gender:'M',unit:'metric',lang,voiceOn:true,gaitOn:true,lastProg:0,lastCat:'FAT_BURN'});AppState.batch({activeP:'Runner',profiles:{Runner:p},fuelingPlans:{}})}this.setupSubscribers();navigator.storage?.persist?.().catch(()=>{});
     let r=await LiveStateDB.load();if(!r){for(const k of this._legacyRunKeys()){try{let q=JSON.parse(localStorage.getItem(k)||'null');if(this._saneRun(q)&&+q.accumMs>0){r={...q,schemaVersion:1};await LiveStateDB.replace(r);this._legacyRunKeys().forEach(x=>{try{localStorage.removeItem(x)}catch(_){}});break}}catch(_){}}}
     try{const _tomb=JSON.parse(localStorage.getItem('runpro_v17_live_tombstone')||'null');
       if(_tomb&&r&&r.activeP===_tomb.activeP&&Math.abs((+r.accumMs||0)-(+_tomb.ms||0))<2000){r=null;LiveStateDB.clear().then(_r=>{if(_r!==null)try{localStorage.removeItem('runpro_v17_live_tombstone')}catch(_){}});}}catch(_){}
-    if(this._saneRun(r)&&+r.accumMs>0){let active=AppState.state.profiles[r.activeP]?r.activeP:AppState.state.activeP,restored=r.runStatus==='PRE_FLIGHT'?'PAUSED':(r.runStatus||'PAUSED');AppState.batch({runStatus:'PAUSED',accumMs:+r.accumMs,matrix:r.matrix,snapshot:r.snapshot,activeP:active,minimalVoice:!!r.minimalVoice,fabMode:'NORMAL',tempVoiceLang:r.tempVoiceLang||null,previousFabMode:r.previousFabMode||null});Object.assign(RunAcc,r.acc||{});RunAcc.samples=Array.isArray(r.acc?.samples)?r.acc.samples:[];RunAcc.rawSplits=Array.isArray(r.acc?.rawSplits)?r.acc.rawSplits:[];RunAcc.kmSplits=Array.isArray(RunAcc.kmSplits)?RunAcc.kmSplits:[];let cp=PhysioEngine.sanitize(AppState.state.profiles[active]);RunAcc.maxGlycogen=Number(RunAcc.maxGlycogen)>0?+RunAcc.maxGlycogen:Math.max(350,cp.smm*15+100);RunAcc.startGlycogen=Number(RunAcc.startGlycogen)>0?+RunAcc.startGlycogen:RunAcc.maxGlycogen;RunAcc.currentGlycogen=Number.isFinite(+RunAcc.currentGlycogen)?+RunAcc.currentGlycogen:RunAcc.startGlycogen;RunAcc.undigestedCarbs=Math.max(0,+RunAcc.undigestedCarbs||0);RunAcc.glycogenReady=true;let now=Date.now();RunAcc.lastPhysioTs=Number.isFinite(+RunAcc.lastPhysioTs)&&+RunAcc.lastPhysioTs<=now?+RunAcc.lastPhysioTs:now;AppState.state.fuelLog=Array.isArray(r.fuelLog)?r.fuelLog:[];AppState.state.fuelingPlans=r.profileMirror?.fuelingPlans||AppState.state.fuelingPlans||{};this.lastFuelPromptKey=r.lastFuelPromptKey||'';this.manualSpeedHold=r.manualSpeedHold||null;AppState.state.remapCurve=(r.remapCurve&&Array.isArray(r.remapCurve.cells))?r.remapCurve:null; /* v42 */this._persistedSampleCount=RunAcc.samples.length;this._persistedRawSplitCount=RunAcc.rawSplits.length;this._persistEpoch=LiveStateDB.getEpoch();AppState.state.estTotKm=PhysioEngine.simulatePhysics(r.snapshot,AppState.state.hw).dist;let gap=now-(+r.lastTimestamp||now);if(gap<0){RunAcc.lastPhysioTs=now;restored='PAUSED'}if(restored==='RUNNING'&&Number.isFinite(gap)&&gap>10000){AppState.state.runStatus='PAUSED';this._pendingInterruptionGap=Math.max(0,gap)}else AppState.state.runStatus=restored==='RUNNING'?'RUNNING':'PAUSED';this.updateI18n();this.updateUIDataOnly();this._updateBatteryUI();needs=false}else AppState.state.fabMode='NORMAL'}catch(e){console.error('v77 init fallback',e)}if(needs){this.updateI18n();this.recalc()}this.setFabMode('NORMAL');this._updateBatteryUI()};
+    if(this._saneRun(r)&&+r.accumMs>0){let active=AppState.state.profiles[r.activeP]?r.activeP:AppState.state.activeP,restored=r.runStatus==='PRE_FLIGHT'?'PAUSED':(r.runStatus||'PAUSED');AppState.batch({runStatus:'PAUSED',accumMs:+r.accumMs,matrix:r.matrix,snapshot:r.snapshot,activeP:active,minimalVoice:!!r.minimalVoice,fabMode:'NORMAL',tempVoiceLang:r.tempVoiceLang||null,previousFabMode:r.previousFabMode||null});Object.assign(RunAcc,r.acc||{});RunAcc.samples=Array.isArray(r.acc?.samples)?r.acc.samples:[];RunAcc.rawSplits=Array.isArray(r.acc?.rawSplits)?r.acc.rawSplits:[];RunAcc.kmSplits=Array.isArray(RunAcc.kmSplits)?RunAcc.kmSplits:[];let cp=PhysioEngine.sanitize(AppState.state.profiles[active]);RunAcc.maxGlycogen=Number(RunAcc.maxGlycogen)>0?+RunAcc.maxGlycogen:Math.max(350,cp.smm*15+100);RunAcc.startGlycogen=Number(RunAcc.startGlycogen)>0?+RunAcc.startGlycogen:RunAcc.maxGlycogen;RunAcc.currentGlycogen=Number.isFinite(+RunAcc.currentGlycogen)?+RunAcc.currentGlycogen:RunAcc.startGlycogen;RunAcc.undigestedCarbs=Math.max(0,+RunAcc.undigestedCarbs||0);RunAcc.glycogenReady=true;let now=Date.now();RunAcc.lastPhysioTs=Number.isFinite(+RunAcc.lastPhysioTs)&&+RunAcc.lastPhysioTs<=now?+RunAcc.lastPhysioTs:now;AppState.state.fuelLog=Array.isArray(r.fuelLog)?r.fuelLog:[];AppState.state.fuelingPlans=r.profileMirror?.fuelingPlans||AppState.state.fuelingPlans||{};this.lastFuelPromptKey=r.lastFuelPromptKey||'';this.manualSpeedHold=r.manualSpeedHold||null;AppState.state.remapCurve=(r.remapCurve&&Array.isArray(r.remapCurve.cells))?r.remapCurve:null; /* v42 */try{if(r.runAudioLive)window.__runproV57LiveRunAudio={owner:active,group:r.runAudioLive,at:Date.now()};}catch(_){} /* v57 B1 */ this._persistedSampleCount=RunAcc.samples.length;this._persistedRawSplitCount=RunAcc.rawSplits.length;this._persistEpoch=LiveStateDB.getEpoch();AppState.state.estTotKm=PhysioEngine.simulatePhysics(r.snapshot,AppState.state.hw).dist;let gap=now-(+r.lastTimestamp||now);if(gap<0){RunAcc.lastPhysioTs=now;restored='PAUSED'}if(restored==='RUNNING'&&Number.isFinite(gap)&&gap>10000){AppState.state.runStatus='PAUSED';this._pendingInterruptionGap=Math.max(0,gap)}else AppState.state.runStatus=restored==='RUNNING'?'RUNNING':'PAUSED';this.updateI18n();this.updateUIDataOnly();this._updateBatteryUI();needs=false}else AppState.state.fabMode='NORMAL'}catch(e){console.error('v77 init fallback',e)}if(needs){this.updateI18n();this.recalc()}this.setFabMode('NORMAL');this._updateBatteryUI()};
   AP.persistRun=function(immediate=false){if(AppState.state.isDraggingFuel||AppState.state.accumMs<=0)return Promise.resolve(false);if(!this._persistEpoch)this._persistEpoch=LiveStateDB.getEpoch();let issue=()=>{if(this._persistEpoch!==LiveStateDB.getEpoch())return Promise.resolve(false);let sc=this._persistedSampleCount||0,rc=this._persistedRawSplitCount||0,samples=RunAcc.samples.slice(sc),raw=RunAcc.rawSplits.slice(rc),meta=this._buildLiveMeta();meta.sampleCount=RunAcc.samples.length;meta.rawSplitCount=RunAcc.rawSplits.length;let e=this._persistEpoch;return LiveStateDB.append(meta,samples,raw,e).then(ok=>{if(ok&&e===this._persistEpoch){this._persistedSampleCount=sc+samples.length;this._persistedRawSplitCount=rc+raw.length}
       else if(e===this._persistEpoch&&AppState.state.accumMs>0&&AppState.state.runStatus!=='STOPPED'){clearTimeout(this._persistRetryTimer);this._persistRetryTimer=setTimeout(()=>{if(AppState.state.accumMs>0)this.persistRun(true)},5000)}
       return ok})};if(immediate){clearTimeout(this.runPersistTimer);this.runPersistTimer=null;this._lastRunPersist=Date.now();return issue()}let wait=Math.max(0,4000-(Date.now()-(this._lastRunPersist||0)));if(this.runPersistTimer)return Promise.resolve(false);this.runPersistTimer=setTimeout(()=>{this.runPersistTimer=null;this._lastRunPersist=Date.now();issue()},wait);return Promise.resolve(false)};
@@ -8029,7 +8075,7 @@ function displayTitle(item){return item?item.t:''}
 function streamStatusLabel(item){
  if(!item||!isStream(item))return RPM_CREDITS[cur]||'';
  const suffix=item.freq||RPM_CREDITS[cur]||'Live stream';
- if(streamStatus==='connecting')return '(Connecting...) • '+suffix;
+ if(streamStatus==='connecting'){let _zh=true;try{_zh=AppState.state.profiles[AppState.state.activeP].lang!=='en'}catch(e){}return (_zh?'(連線中…) • ':'(Connecting...) • ')+suffix;} /* v57 UX */
  if(streamStatus==='failed')return '(Connection Failed) • '+suffix;
  return '(ON AIR) • '+suffix;
 }
@@ -8081,7 +8127,7 @@ async function setTrackSource(item,autoplay=false){
  try{audio.oncanplay=null;audio.onerror=null;audio.pause();audio.src=''}catch(e){}
  setTimeout(()=>{if(token===sourceToken)internalMediaReset=false},0);
  if(isStream(item)){setStreamStatus('connecting',item);clearTimeout(timer);timer=null;show(preflightPinned)}
- const begin=()=>{if(token!==sourceToken||manualStreamStop||!playIntent)return;if(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('canplay'))return;audio.play().catch(e=>{if(e?.name!=='AbortError'&&e?.name!=='NotAllowedError')failAndAdvance(token,item,e)})};
+ const begin=()=>{if(token!==sourceToken||manualStreamStop||!playIntent)return;if(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('canplay')){if(!/^voice-/.test(window.__runproV57LastDenyWhy||'')){playIntent=false;playing=false;icon.innerHTML=PLAY;}return;} /* v57 C-07 no fake playing */audio.play().catch(e=>{if(e?.name!=='AbortError'&&e?.name!=='NotAllowedError')failAndAdvance(token,item,e)})};
  const ready=()=>{if(token!==sourceToken||manualStreamStop)return;streamWaiting=false;if(playIntent)begin()};
  const failed=reason=>{if(token!==sourceToken||manualStreamStop)return;if(isStream(item))failAndAdvance(token,item,reason);else{mediaFailed=true;playing=false;icon.innerHTML=PLAY;reset()}};
  if(isStream(item)&&item.type==='hls'&&!audio.canPlayType('application/vnd.apple.mpegurl')){
@@ -8129,7 +8175,11 @@ function deferTrackChange(kind,fn){
   pendingTrackTimer=setInterval(()=>{
     if(!pendingTrackChange){clearInterval(pendingTrackTimer);return}
     if(pendingTrackChange.intentAtDefer&&!playIntent){pendingTrackChange=null;clearInterval(pendingTrackTimer);logSwitch('dropped-no-intent',{});return}
-    if(!voiceBusy()||Date.now()-pendingTrackChange.at>20000){
+    if(voiceBusy()&&Date.now()-pendingTrackChange.at>60000){
+      /* v57 C-01: absolute cap drops (logged), never executes under voice */
+      logSwitch('dropped-voice-cap',{kind:pendingTrackChange.kind,waitedMs:Date.now()-pendingTrackChange.at});
+      pendingTrackChange=null;clearInterval(pendingTrackTimer);return}
+    if(!voiceBusy()){
       const p=pendingTrackChange;pendingTrackChange=null;clearInterval(pendingTrackTimer);
       if(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('deferred-exec-'+p.kind)){logSwitch('dropped-mode-exec',{kind:p.kind});return;}
       logSwitch('executed',{kind:p.kind,waitedMs:Date.now()-p.at});p.fn();
@@ -8165,6 +8215,9 @@ function yieldForVoice(category){
   const item=RPM_TRACKS[cur],stream=isStream(item),wasPlaying=!audio.paused;
   voiceYield={at:Date.now(),category,wasPlaying,stream,cur,src:audio.src||''};
   voiceYieldResumeAttempts=0;clearTimeout(voiceYieldResumeTimer);
+  /* v57 C-01: stale recovery/failure timers must not fire under the voice;
+     releaseVoiceYield + poll recovery own the resume afterwards */
+  clearStreamTimers();clearTimeout(failureTimer);failureTimer=null;
   if(wasPlaying){
     try{audio.pause()}catch(e){}
     logYield('pause',{category,stream,settleMs:800,src:voiceYield.src});
@@ -8179,10 +8232,13 @@ function scheduleYieldResumeRetry(){
   const delays=[2000,5000,12000];
   if(voiceYieldResumeAttempts>=delays.length){logYield('resume-gave-up',{attempts:voiceYieldResumeAttempts});return}
   voiceYieldResumeTimer=setTimeout(()=>{voiceYieldResumeTimer=null;
-    if(!playIntent||manualStreamStop||cur<0||!audio.paused||voiceBusy()||document.hidden)return;
-    try{const st=typeof AppState!=='undefined'&&AppState.state.runStatus;
-      if(st!=='RUNNING')return;}catch(e){}
-    if(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('yield-retry'))return;
+    /* v57 C-12: transient blockers requeue (bounded by attempts), never
+       silently lose the resume; manual stop / no intent still ends it */
+    if(!playIntent||manualStreamStop||cur<0||!audio.paused)return;
+    let _st=null;try{_st=typeof AppState!=='undefined'&&AppState.state.runStatus}catch(e){}
+    if(voiceBusy()||document.hidden||_st!=='RUNNING'||(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('yield-retry'))){
+      if(voiceYieldResumeAttempts<delays.length)scheduleYieldResumeRetry();
+      return;}
     voiceYieldResumeAttempts++;
     logYield('resume-retry',{attempt:voiceYieldResumeAttempts,stream:cur>=0&&isStream(RPM_TRACKS[cur])});
     try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleYieldResumeRetry())}
@@ -8231,7 +8287,7 @@ function releaseVoiceYield(reason){
 }
 function syncModeUI(){modeBtn.classList.toggle('mode-repeat',repeatOne);modeBtn.setAttribute('aria-pressed',repeatOne?'true':'false');modeBtn.setAttribute('aria-label',repeatOne?'Repeat current track; press for shuffle':'Shuffle; press to repeat current track');modeIcon.innerHTML=repeatOne?'<path d="M7 6h9.17l-1.59-1.59L16 3l4 4-4 4-1.42-1.41L16.17 8H7a3 3 0 0 0-3 3v1H2v-1a5 5 0 0 1 5-5zm10 12H7.83l1.59 1.59L8 21l-4-4 4-4 1.42 1.41L7.83 16H17a3 3 0 0 0 3-3v-1h2v1a5 5 0 0 1-5 5z"/>':'<path d="M16.5 3H21v4.5l-1.75-1.75-3.7 3.7-1.4-1.4 3.7-3.7L16.5 3zM3 6h3.2c2.25 0 3.5 1.05 4.75 2.7l4.1 5.4c.85 1.12 1.7 1.9 3.15 1.9H19v-2.5l3 3.5-3 3.5V18h-.8c-2.25 0-3.5-1.05-4.75-2.7l-4.1-5.4C8.5 8.78 7.65 8 6.2 8H3V6zm0 10h3.2c1.1 0 1.82-.45 2.5-1.18l1.25 1.65C8.92 17.48 7.78 18 6.2 18H3v-2z"/>';}
 function toggleMode(){repeatOne=!repeatOne;rememberMode();syncModeUI()}
-function pauseSmart(kind){if(playIntent||playing||!audio.paused){const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&kind!=='manual'&&!(typeof AppState!=='undefined'&&AppState.state.runStatus==='PAUSED')){playIntent=true;playing=true;resumeRun=false;resumeVisible=false;icon.innerHTML=PAUSE;return} /* v45: no stale resume flag reloads the radio later */if(kind==='visibility'){resumeVisible=playIntent||playing;hiddenAt=Date.now()}if(kind==='run')resumeRun=playIntent||playing;audio.pause();clearStreamTimers();streamWaiting=false;playing=false;if(kind==='manual')playIntent=false;icon.innerHTML=PLAY;reset()}}
+function pauseSmart(kind){if(playIntent||playing||!audio.paused){const item=cur>=0?RPM_TRACKS[cur]:null;if(item&&isStream(item)&&kind!=='manual'&&!(typeof AppState!=='undefined'&&AppState.state.runStatus==='PAUSED')){playIntent=true;playing=true;resumeRun=false;resumeVisible=false;icon.innerHTML=PAUSE;return} /* v45: no stale resume flag reloads the radio later */if(kind==='visibility'){resumeVisible=playIntent||playing;hiddenAt=Date.now()}if(kind==='run')resumeRun=playIntent||playing;audio.pause();clearStreamTimers();clearTimeout(failureTimer);failureTimer=null;clearTimeout(loadTimer);pendingTrackChange=null;clearInterval(pendingTrackTimer);clearTimeout(voiceYieldResumeTimer);voiceYieldResumeTimer=null;streamWaiting=false;playing=false;if(kind==='manual')playIntent=false; /* v57 C-12 */icon.innerHTML=PLAY;reset()}}
 function resumeSmart(kind){if(voiceYield||voiceBusy())return;if(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('resume-smart')){resumeVisible=false;resumeRun=false;return;} /* v50: releaseVoiceYield owns the resume */ if(typeof AppState==='undefined'||AppState.state.runStatus!=='RUNNING'||cur<0)return;if((kind==='visibility'&&!resumeVisible)||(kind==='run'&&!resumeRun))return;playIntent=true;const item=RPM_TRACKS[cur];resumeVisible=false;resumeRun=false;hiddenAt=0;if(item&&audio.src&&audio.src===item.u){if(audio.paused){try{const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>scheduleStreamRecovery())}catch(e){scheduleStreamRecovery()}}return} /* v45: resume existing source, never reload */setTrackSource(item,true).catch(()=>{})}
 host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;if(host.classList.contains('music-open')){if(!isPreflight())hide(true)}else show(false)});host.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(host.classList.contains('music-open')){if(!isPreflight())hide(true)}else show(false)}});
 ['pointerdown','pointermove','touchstart','touchmove','input','change'].forEach(x=>panel.addEventListener(x,e=>{if(e.target.closest('button,input'))reset()},{passive:true}));panel.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('#rpmTrack')){if(!isPreflight())hide(true);return}if(e.target.closest('button,input')||e.target.closest('#rpmTransport,#rpmVolume')){reset();return}if(e.target===panel&&!isPreflight())hide(true)});restoreMode();modeBtn.onclick=toggleMode;document.getElementById('rpmPlay').onclick=toggle;document.getElementById('rpmNext').onclick=e=>{const b=e.currentTarget;if(b)b.blur();requestAnimationFrame(()=>{if(b)b.blur()});next()}; /* v44: currentTarget is null inside rAF */syncModeUI();
@@ -8338,7 +8394,7 @@ function bindRunState(){
 }
 bindRunState();
 if(!stateBound){let attempts=0,t=setInterval(()=>{attempts++;if(bindRunState()||attempts>100)clearInterval(t)},50)}
-window.__RPM_TRACKS_V55=RPM_TRACKS;window.RunProMusic={tracks:RPM_TRACKS,playById:id=>{let i=RPM_TRACKS.findIndex(x=>trackId(x)===id);if(i<0)i=RPM_TRACKS.findIndex(x=>/警廣/.test(x.t));if(i>=0)play(i)},primeById:id=>{let i=RPM_TRACKS.findIndex(x=>trackId(x)===id);if(i>=0){cur=i;primePausedTrack()}},stopManual:()=>{playIntent=false;manualStreamStop=!!(cur>=0&&isStream(RPM_TRACKS[cur]));clearStreamTimers();clearTimeout(failureTimer);failureTimer=null;clearTimeout(loadTimer);resumeVisible=false;resumeRun=false;voiceYield=null;clearTimeout(voiceYieldResumeTimer);voiceYieldResumeTimer=null;pendingTrackChange=null;clearInterval(pendingTrackTimer);clearInterval(fadeTimer);fadeTimer=null;fadeFactor=1;try{applyMusicVolume()}catch(e){}try{audio.pause()}catch(e){}playing=false;icon.innerHTML=PLAY},enterPreflight:()=>{if(window.__runproV56PrimeId&&__runproV56PrimeId()===''){host.classList.remove('music-open');panel.setAttribute('aria-hidden','true');return;}preflightPinned=true;clearTimeout(timer);host.classList.add('music-open');panel.setAttribute('aria-hidden','false');primePausedTrack();prepareTrackText(true)},show:()=>show(false),hide:()=>hide(true),play:()=>{if(!playing)toggle()},pause:()=>pauseSmart('manual'),next,setRepeat:v=>{repeatOne=!!v;rememberMode();syncModeUI()},setDuck:setMusicDuck,recover:recoverMusicAudio,yieldForVoice,releaseVoiceYield,getAudioState:()=>({playIntent,playing,paused:audio.paused,ended:audio.ended,ctxState:musicCtx?musicCtx.state:null,duckFactor,volume:maxMusicVolume,readyState:audio.readyState,streamWaiting,streamRetryCount,isStream:cur>=0&&isStream(RPM_TRACKS[cur]),musicGuardUntil:window.__runproMusicGuardUntil||0,pendingTrackChange:!!pendingTrackChange,voiceYield:!!voiceYield}) /* v40 diag truth */,setMaxVolume:setMaxMusicVolume,getMaxVolume:()=>maxMusicVolume,getState:()=>({cur,trackUrl:cur>=0?trackId(RPM_TRACKS[cur]):'',repeatOne,volume:maxMusicVolume,muted:isMusicMuted,playIntent,resumeVisible,resumeRun}),fadeIn:ms=>{fadeFactor=0;applyMusicVolume();fadeTo(1,ms||280);},fadeOutStop:(ms,cb)=>{fadeTo(0,ms||280,()=>{playIntent=false;manualStreamStop=!!(cur>=0&&isStream(RPM_TRACKS[cur]));clearStreamTimers();clearTimeout(failureTimer);failureTimer=null;resumeVisible=false;resumeRun=false;voiceYield=null;clearTimeout(voiceYieldResumeTimer);voiceYieldResumeTimer=null;pendingTrackChange=null;clearInterval(pendingTrackTimer);try{audio.pause()}catch(e){}playing=false;icon.innerHTML=PLAY;fadeFactor=1;try{applyMusicVolume()}catch(e){}if(cb)cb();});},clearResumeFlags:()=>{resumeVisible=false;resumeRun=false;},restoreState:s=>{if(!s||typeof s!=='object')return;let idx=Number.isInteger(s.cur)?s.cur:-1;if(s.trackUrl){const found=RPM_TRACKS.findIndex(x=>trackId(x)===s.trackUrl);if(found>=0)idx=found}if(idx>=0&&idx<RPM_TRACKS.length){cur=idx;primePausedTrack()}repeatOne=!!s.repeatOne;playIntent=!!s.playIntent;resumeVisible=!!s.resumeVisible;resumeRun=!!s.resumeRun;rememberMode();syncModeUI();if(Number.isFinite(+s.volume))setMaxMusicVolume(+s.volume)}};})();</script>
+window.__RPM_TRACKS_V55=RPM_TRACKS;window.RunProMusic={tracks:RPM_TRACKS,playById:id=>{let i=RPM_TRACKS.findIndex(x=>trackId(x)===id);if(i<0)i=RPM_TRACKS.findIndex(x=>/警廣/.test(x.t));if(i>=0)play(i)},primeById:id=>{let i=RPM_TRACKS.findIndex(x=>trackId(x)===id);if(i>=0){cur=i;primePausedTrack()}},stopManual:()=>{playIntent=false;manualStreamStop=!!(cur>=0&&isStream(RPM_TRACKS[cur]));clearStreamTimers();clearTimeout(failureTimer);failureTimer=null;clearTimeout(loadTimer);resumeVisible=false;resumeRun=false;voiceYield=null;clearTimeout(voiceYieldResumeTimer);voiceYieldResumeTimer=null;pendingTrackChange=null;clearInterval(pendingTrackTimer);clearInterval(fadeTimer);fadeTimer=null;fadeFactor=1;try{applyMusicVolume()}catch(e){}try{audio.pause()}catch(e){}playing=false;icon.innerHTML=PLAY},enterPreflight:()=>{if(window.__runproV56PrimeId&&__runproV56PrimeId()===''){host.classList.remove('music-open');panel.setAttribute('aria-hidden','true');return;}preflightPinned=true;clearTimeout(timer);host.classList.add('music-open');panel.setAttribute('aria-hidden','false');primePausedTrack();prepareTrackText(true)},show:()=>show(false),hide:()=>hide(true),play:()=>{if(!playing)toggle()},pause:()=>pauseSmart('manual'),next,setRepeat:v=>{repeatOne=!!v;rememberMode();syncModeUI()},setDuck:setMusicDuck,recover:recoverMusicAudio,yieldForVoice,releaseVoiceYield,getAudioState:()=>({playIntent,playing,paused:audio.paused,ended:audio.ended,ctxState:musicCtx?musicCtx.state:null,duckFactor,volume:maxMusicVolume,readyState:audio.readyState,streamWaiting,streamRetryCount,isStream:cur>=0&&isStream(RPM_TRACKS[cur]),musicGuardUntil:window.__runproMusicGuardUntil||0,pendingTrackChange:!!pendingTrackChange,voiceYield:!!voiceYield}) /* v40 diag truth */,setMaxVolume:setMaxMusicVolume,getMaxVolume:()=>maxMusicVolume,getState:()=>({cur,trackUrl:cur>=0?trackId(RPM_TRACKS[cur]):'',repeatOne,volume:maxMusicVolume,muted:isMusicMuted,playIntent,resumeVisible,resumeRun}),fadeIn:ms=>{fadeFactor=0;applyMusicVolume();fadeTo(1,ms||280);},fadeOutStop:(ms,cb)=>{const _fadeIntentAtStart=playIntent;fadeTo(0,ms||280,()=>{if(window.__runproV57FadeStale&&__runproV57FadeStale()){if(cb)cb();return;}playIntent=false; /* v57 C-05 */manualStreamStop=!!(cur>=0&&isStream(RPM_TRACKS[cur]));clearStreamTimers();clearTimeout(failureTimer);failureTimer=null;resumeVisible=false;resumeRun=false;voiceYield=null;clearTimeout(voiceYieldResumeTimer);voiceYieldResumeTimer=null;pendingTrackChange=null;clearInterval(pendingTrackTimer);try{audio.pause()}catch(e){}playing=false;icon.innerHTML=PLAY;fadeFactor=1;try{applyMusicVolume()}catch(e){}if(cb)cb();});},clearResumeFlags:()=>{resumeVisible=false;resumeRun=false;},restoreState:s=>{if(!s||typeof s!=='object')return;let idx=Number.isInteger(s.cur)?s.cur:-1;if(s.trackUrl){const found=RPM_TRACKS.findIndex(x=>trackId(x)===s.trackUrl);if(found>=0)idx=found}if(idx>=0&&idx<RPM_TRACKS.length){cur=idx;primePausedTrack()}repeatOne=!!s.repeatOne;playIntent=!!s.playIntent;resumeVisible=!!s.resumeVisible;resumeRun=!!s.resumeRun;rememberMode();syncModeUI();if(Number.isFinite(+s.volume))setMaxMusicVolume(+s.volume)}};})();</script>
 <script id="runpro-enhanced-v04-ultra-patch">
 /* v04 ultra-distance hardening: bounded export density and serialized iOS audio recovery. */
 (() => {
@@ -8624,6 +8680,8 @@ var RecoveryCoordinator = {
                     !(typeof AudioApp !== 'undefined' && AudioApp && AudioApp.isPlaying) ||
                     (ctx && ctx.state !== 'running') ||
                     (typeof AudioApp !== 'undefined' && AudioApp && AudioApp.gunFired === false && AudioApp.isArmed === false);
+                if (bad && window.__runproVoiceActive && __runproVoiceActive()) {
+                    logEvent('watchdog.deferred_voice', 'ctx=' + (ctx && ctx.state)); return; } /* v57 P0 */
                 if (bad) {
                     logEvent('watchdog.mismatch', 'isPlaying=' + (AudioApp && AudioApp.isPlaying) + ' ctx=' + (ctx && ctx.state));
                     self.state = 'IDLE';
@@ -10406,7 +10464,10 @@ var p=P(),app=window.App;
 var gait=(app&&typeof app.getFabState==='function')?app.getFabState(p):Number(p.gaitUiState);
 var _beatOffIntent=window.__runproV56BeatOff&&__runproV56BeatOff();if(_beatOffIntent){if(!p.stepOn)return true;}else if(gait<4||!p.beatOn||!p.stepOn)return true;
 var A=(typeof AudioApp!=='undefined')?AudioApp:null;
-if(!A||!A.ctx||A.ctx.state!=='running'||!A.isPlaying||A.isBeatMuted)return true;
+/* v57 C-03: deliberate beat-off is healthy (flash retained); only ctx/flash
+   health counts, muted/not-playing sound must not latch FAB taps */
+if(_beatOffIntent){if(A&&A.ctx&&A.ctx.state!=='running')return true;}
+else if(!A||!A.ctx||A.ctx.state!=='running'||!A.isPlaying||A.isBeatMuted)return true;
 if(p.stepOn&&typeof window.__runproV6LastFlashAt==='function'){
 var last=window.__runproV6LastFlashAt();
 if(isFinite(last)){
@@ -10484,7 +10545,7 @@ var STR={
      keep:'留下重試',discard:'捨棄並關閉',waitSave:'儲存中，完成後自動關閉',
      dbWarn:'歷史資料庫無法開啟，紀錄可能無法儲存，請檢查瀏覽器儲存空間',
      histFail:'歷史紀錄讀取失敗，請重試',corrupt:function(n){return '有 '+n+' 筆損壞紀錄已略過，其餘紀錄正常';},
-     profileFail:'設定儲存失敗，尚未落盤；請釋放儲存空間後再試一次',storageFail:'儲存空間寫入失敗，資料尚未落盤',
+     profileFail:'設定儲存失敗，還沒存好；請釋放儲存空間後再試一次',storageFail:'儲存空間寫入失敗，資料還沒存好',
      liveFail:'即時備份失敗，進度仍在本機記憶體，將自動重試',
      liveLoadFail:'即時備份讀取失敗，先前進度可能無法還原',
      profileCorrupt:'偵測到設定資料損壞，已保留備份並以預設值啟動',
@@ -10495,7 +10556,7 @@ var STR={
      unconfirmed:'儲存狀態尚未確認，寫入可能仍在進行，請稍候；也可先匯出 TCX 備份',
      unconfirmedTitle:'儲存狀態尚未確認',unconfirmedBody:'寫入可能仍在進行，尚未能確認成功或失敗。現在關閉，紀錄可能已儲存也可能遺失。建議留下等待確認。仍要關閉嗎？',
      keepWait:'留下等待',tcxGenerated:'TCX 已產生，請確認檔案已保存到裝置',
-     renameBlocked:'改名未完成：待辦紀錄無法落盤，已取消改名以保護歷史紀錄，請釋放儲存空間後重試',
+     renameBlocked:'改名未完成：待辦紀錄無法存好，已取消改名以保護歷史紀錄，請釋放儲存空間後重試',
      histRetry:'重試'},
  en:{saving:'Saving record…',saved:'Record saved',failed:'Record not saved yet. Retry, or export TCX first as a backup',retry:'Retry',
      discardTitle:'Record not saved',discardBody:'This record has not been saved successfully. Closing may lose it. Retry or export TCX first. Close anyway?',
@@ -12447,9 +12508,20 @@ function downloadTCX(app){
     var startMs=Number(x.startUtc)||Number(x.startDate)||((Number(x.date)||Date.now())-(Number(x.ms)||0));
     var esc=function(v){return String(v).replace(/[<>&"']/g,function(c){return{'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c];});};
     var hasHr=samples.some(function(q){return q.hr>0;}),hasP=samples.some(function(q){return q.pwr>0;});
+    /* v57 B2: timeline from accumMs (run time), final point appended so
+       trackpoint span/distance match the Lap totals */
+    samples=samples.slice();
+    var totalMs=Number(x.ms)||0,totalDistM=(Number(x.distKm)||0)*1000;
+    if(samples.length&&totalMs>0){
+      var lastQ=samples[samples.length-1];
+      var lastMs=Number.isFinite(+lastQ.accumMs)?+lastQ.accumMs:(Number(lastQ.s)||0)*1000;
+      if(lastMs<totalMs-500||(Number(lastQ.distM)||0)<totalDistM-0.5)
+        samples.push(Object.assign({},lastQ,{accumMs:totalMs,distM:totalDistM,s:totalMs/1000}));
+    }
     var prevTs=null,prevDist=0,repaired=0;
     var tracks=samples.map(function(q){
-      var ts=Number(q.ts)>0?Number(q.ts):startMs+(Number(q.s)||0)*1000;
+      var ts=Number.isFinite(+q.accumMs)?startMs+(+q.accumMs)
+        :(Number(q.ts)>0?Number(q.ts):startMs+(Number(q.s)||0)*1000);
       if(prevTs!=null&&ts<=prevTs){ts=prevTs+1000;repaired++;}prevTs=ts;
       var distM=Math.max(prevDist,Number(q.distM)||0);prevDist=distM;
       var cad=Math.round(Number(q.cad!=null?q.cad:q.cadence)||0);
@@ -12959,7 +13031,7 @@ function scheduleNextRecovery(reason){
 }
 function runRecovery(reason,gesture){
  if(status()!=='RUNNING'){state='OK';attempt=0;return Promise.resolve(true);}
- if(speaking&&!gesture){
+ if((speaking||(window.__runproVoiceActive&&__runproVoiceActive()))&&!gesture){ /* v57 P0 */
   /* During voice: at most one early attempt (handled in onVoiceStart);
      do not fight speech for the audio session. Voice end re-runs this. */
   ev('recover.deferred_voice',reason);return Promise.resolve(false);
@@ -13164,9 +13236,9 @@ window.__runproBeatYield={
   beatYield={at:Date.now(),category:category,cancelled:cancelled,timer:null,capMs:null};
   /* v53 backstop even before armCap: 15s absolute ceiling */
   beatYield.timer=setTimeout(function(){if(beatYield)window.__runproBeatYield.release('yield-cap-absolute');},15000);
-  logBeatYield('acquire',{category:category,cancelled:cancelled,bpm:grid.bpm,settleMs:250});
+  logBeatYield('acquire',{category:category,cancelled:cancelled,bpm:grid.bpm,settleMs:800,ctxState:A.ctx?A.ctx.state:null}); /* v57 P0 */
   ev('beat.yield_acquire','cancelled='+cancelled);
-  return 250;
+  return 800; /* v57 P0: 250ms settle preceded char-2 kills on device; match music yield */
  },
  armCap:function(ms){
   if(!beatYield||!(ms>0))return false;
@@ -13184,7 +13256,7 @@ window.__runproBeatYield={
   var now=performance.now();
   var nextIdx=Math.ceil(beatFloatAt(now));
   logBeatYield('release',{reason:reason,heldMs:Date.now()-y.at,cancelled:y.cancelled,capMs:y.capMs||null,forced:!!(reason&&reason.indexOf('yield-cap')===0),
-   nextBeatIdx:nextIdx,nextBeatInMs:Math.round(beatPerf(nextIdx)-now),phaseErrorMs:0,gridActive:grid.active});
+   nextBeatIdx:nextIdx,nextBeatInMs:Math.round(beatPerf(nextIdx)-now),phaseErrorMs:0,gridActive:grid.active,ctxState:A.ctx?A.ctx.state:null});
   ev('beat.yield_release','held='+(Date.now()-y.at));
   if(grid.active&&status()==='RUNNING')ensureScheduler(); /* next boundary, no re-anchor, no gun */
   return true;
@@ -13454,11 +13526,32 @@ function assertS(){counters.asserts++;try{return window.__runproAudioSession?__r
    stopped/paused must not re-claim the radio */
 ['pointerdown','touchstart','keydown'].forEach(function(ev){document.addEventListener(ev,assertS,{capture:true,passive:true});});
 var lastCtx=null;
+window.__runproCtxTimeline=window.__runproCtxTimeline||[];
+function voiceActiveV57(){try{return typeof VoiceApp!=='undefined'&&(VoiceApp.state==='SPEAKING'||VoiceApp.state==='STARTING');}catch(e){return false;}}
+window.__runproVoiceActive=voiceActiveV57;
+function ctxLog(ev,extra){try{window.__runproCtxTimeline.push(Object.assign({at:Date.now(),ev:ev,
+  ctxState:(typeof AudioApp!=='undefined'&&AudioApp.ctx)?AudioApp.ctx.state:null,
+  voiceState:(typeof VoiceApp!=='undefined')?VoiceApp.state:null,
+  runStatus:(typeof AppState!=='undefined')?AppState.state.runStatus:null},extra||{}));
+  if(window.__runproCtxTimeline.length>120)window.__runproCtxTimeline.splice(0,window.__runproCtxTimeline.length-120);}catch(e){}}
+window.__runproCtxLog=ctxLog;
 setInterval(function(){try{
  var ctx=(typeof AudioApp!=='undefined')?AudioApp.ctx:null;
- if(ctx&&ctx!==lastCtx){lastCtx=ctx;
+ if(ctx&&ctx!==lastCtx){lastCtx=ctx;ctxLog('ctx-attached',{});
   ctx.addEventListener&&ctx.addEventListener('statechange',function(){counters.stateChanges++;assertS();
+   ctxLog('statechange',{});
    if(ctx.state!=='running'&&typeof AppState!=='undefined'&&AppState.state.runStatus==='RUNNING'){
+    if(voiceActiveV57()){ /* v57 P0: never resume ctx under a live utterance */
+     counters.deferredRecoveries=(counters.deferredRecoveries||0)+1;
+     ctxLog('resume-deferred-voice',{});
+     var deferT=setInterval(function(){
+       if(voiceActiveV57())return;clearInterval(deferT);
+       ctxLog('resume-after-voice',{});
+       if(AppState.state.runStatus==='RUNNING'&&ctx.state!=='running'){
+         if(window.__RUNPRO_V29__)window.__RUNPRO_V29__.requestRecovery('ctx-statechange-after-voice');
+         try{var pr2=ctx.resume();if(pr2&&pr2.catch)pr2.catch(function(){});}catch(e){}}},400);
+     setTimeout(function(){clearInterval(deferT);},30000);
+     return;}
     counters.immediateRecoveries++;
     if(window.__RUNPRO_V29__)window.__RUNPRO_V29__.requestRecovery('ctx-statechange');
     try{var pr=ctx.resume();if(pr&&pr.catch)pr.catch(function(){});}catch(e){}
@@ -13563,10 +13656,10 @@ function revive(reason,gesture){
  log.push('rearm-encourage');
  /* 4. beat force-restore, same path as the toggle tap (attempt=0,
        restore-first gait semantics, no anchor gun, no phase jump) */
- if(status()==='RUNNING'){
+ if(status()==='RUNNING'&&!(window.__runproVoiceActive&&__runproVoiceActive())){
   try{if(window.__RUNPRO_V29__)window.__RUNPRO_V29__.forceRestore('v34-'+(reason||'revive'));}catch(e){}
   log.push('force-restore-beat');
- }
+ } else if(status()==='RUNNING') log.push('force-restore-deferred-voice'); /* v57 P0 */
  /* 5. gain restore + scheduler ensure */
  try{
   var A=AudioApp;
@@ -14277,12 +14370,15 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v56',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v57',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
       gestures: session.gestures || []
     };
+    try { payload.runAudio = window.__runproV56Debug ? __runproV56Debug() : null; } catch (e) { payload.runAudio = null; } /* v57 C-16 pending too */
+    payload.ctxTimeline = (window.__runproCtxTimeline || []).slice(); /* v57 P0 */
+    payload.beatYieldLog = (window.__runproBeatYieldLog || []).slice();
     if (final) {
       try {
         payload.voiceFinal = {
@@ -14594,9 +14690,9 @@ window.__RUNPRO_V38__={VERSION:'38.0',
   function scrubNames(text) {
     try {
       Object.keys(AppState.state.profiles || {}).forEach(function (name) {
-        if (name && name.length > 1)
-          text = text.split(name).join('[runner]');
+        if (name) text = text.split(name).join('[runner]'); /* v57 C-16 incl single-char */
       });
+      text = text.replace(/"runner(Name)?"\s*:\s*"[^"]*"/g, '"runner":"[runner]"');
     } catch (e) {}
     return text;
   }
@@ -14864,7 +14960,7 @@ window.__RUNPRO_V40__={VERSION:'44.0',singleFile:true,serviceWorker:false,
    probeLog:VoiceApp._probeLog.slice()};}catch(e){return null;}}};
 })();
 </script>
-<script id="runpro-v56-run-audio">
+<script id="runpro-v57-run-audio">
 /* v56 伴跑音訊修復層: music XOR coach voice (or neither).
    Single truth = cur (mode group). Every delayed play() re-checks
    mode/freeze/pause/end-lock at fire time; explicit user-gesture
@@ -14876,8 +14972,8 @@ window.__RUNPRO_V40__={VERSION:'44.0',singleFile:true,serviceWorker:false,
 (function(){'use strict';
 if(window.__RUNPRO_V56__)return;
 var OFFS=[-0.04,-0.02,0,0.02,0.04];
-var STR={zh:{title:'伴跑音訊',carry:'延續上次設定',fixed:'固定初始設定',beat:'步頻節奏',music:'伴跑音樂',coach:'教練語音',auto:'自動',grey:'延續上次設定中，切換到固定初始才能改',onAir:'ON AIR',tracks:'曲目',stations:'電台',invalid:'上次選的已失效，先用警廣',coachOn:'教練語音開',coachOff:'教練語音關',musicOn:'伴跑音樂開，教練語音關',finishFail:'完賽設定儲存失敗，尚未落盤，請釋放儲存空間後再試',freezeLock:'介紹中，開始後才能操作音樂'},
-en:{title:'Run Audio',carry:'Continue Last',fixed:'Fixed Start',beat:'Cadence Beat',music:'Run Music',coach:'Coach Voice',auto:'Auto',grey:'Continuing last settings. Switch to Fixed Start to edit.',onAir:'ON AIR',tracks:'Tracks',stations:'Stations',invalid:'Last choice unavailable; using Police Radio',coachOn:'Coach voice on',coachOff:'Coach voice off',musicOn:'Run music on, coach voice off',finishFail:'Finish settings failed to save; free up storage and retry',freezeLock:'Intro playing; music controls unlock at start'}};
+var STR={zh:{title:'伴跑音訊',carry:'延續上次設定',fixed:'固定初始設定',beat:'步頻節奏',music:'伴跑音樂',coach:'教練語音',auto:'自動',grey:'延續上次設定中，切換到固定初始才能改',onAir:'ON AIR',tracks:'曲目',stations:'電台',invalid:'上次選的已失效，先用警廣',coachOn:'教練語音開',coachOff:'教練語音關',musicOn:'伴跑音樂開，教練語音關',finishFail:'完賽設定儲存失敗，還沒存好，請釋放儲存空間後再試',freezeLock:'介紹中，開始後才能操作音樂',endLock:'結束倒數中，放開或完成結束後才能操作'},
+en:{title:'Run Audio',carry:'Continue Last',fixed:'Fixed Start',beat:'Cadence Beat',music:'Run Music',coach:'Coach Voice',auto:'Auto',grey:'Continuing last settings. Switch to Fixed Start to edit.',onAir:'ON AIR',tracks:'Tracks',stations:'Stations',invalid:'Last choice unavailable; using Police Radio',coachOn:'Coach voice on',coachOff:'Coach voice off',musicOn:'Run music on, coach voice off',finishFail:'Finish settings failed to save; free up storage and retry',freezeLock:'Intro playing; music controls unlock at start',endLock:'End countdown; release or finish ending to use controls'}};
 function prof(name){try{return AppState.state.profiles[name||AppState.state.activeP]}catch(e){return null}}
 function lang(){var p=prof();return p&&p.lang==='en'?'en':'zh'}
 function t(k){return STR[lang()][k]||k}
@@ -14919,10 +15015,11 @@ function loadedGroup(p){var ra=ensure(p);if(!ra)return normGroup({},p);
 function stripGroup(g){var c=JSON.parse(JSON.stringify(g));delete c._invalidMusic;return c}
 
 var cur=null,curOwner=null,sessionLoaded=null,events=[],musicSeenIntent=false;
-var sessionToken=0,sessionActive=false,writtenKey=null,runStartedAt=0;
+var sessionToken=0,sessionActive=false,writtenKey=null,runStartedAt=0,finishSnap=null; /* v57 C-06 */
 var frozen={active:false,musicOn:false,playerVisible:false,locked:false};
 var pauseSnap=null,endLockFlag=false,explicitUntil=0,coachGateUntil=0;
-var lastStatus=status(),lastFlushOk=null,freezeVolSnap=null,fadeUntil=0;
+var modeEpoch=0; /* v57 C-05 generation token for fade/delayed voice */
+var lastStatus=status(),lastFlushOk=null,freezeVolSnap=null,fadeUntil=0,lastRecoverAt=0;
 function log(ev,extra){events.push(Object.assign({at:Date.now(),ev:ev,status:status()},extra||{}));if(events.length>120)events.splice(0,events.length-120);}
 function snapshotCur(){return cur?JSON.parse(JSON.stringify(cur)):null}
 function coachEffective(){return !!(cur&&cur.coachOn&&!cur.musicOn)}
@@ -14942,23 +15039,47 @@ function applyCur(reason){
   try{if(window.AudioApp&&AudioApp.setBeatMute)AudioApp.setBeatMute(!cur.beatOn);}catch(e){}
   renderStick();syncFabIcon();
   log('apply',{reason:reason||'',cur:snapshotCur()});}
+var liveApplied=false;
 function loadForRun(reason,owner){
   var name=owner||AppState.state.activeP;var p=prof(name);if(!p)return;
-  curOwner=name;cur=loadedGroup(p);sessionLoaded=snapshotCur();musicSeenIntent=false;
+  curOwner=name;cur=loadedGroup(p);
+  /* v57 B1: mid-run reload restores the effective group, above carry/fixed */
+  try{var live=window.__runproV57LiveRunAudio;
+    if(live&&live.owner===name&&(status()==='RUNNING'||status()==='PAUSED')&&reason!=='run-start'){
+      cur=normGroup(live.group,p);liveApplied=true;
+      log('live-restore-applied',{reason:reason||''});}}catch(e){}
+  sessionLoaded=snapshotCur();musicSeenIntent=false;
   applyCur(reason||'load');}
+var lastDenyWhy='',lastAllowedLogAt=0,lastAllowedLogKey='';
 function musicAllowed(src){
   var st=status();
   var ok=false,why='';
-  if(frozen.active||st==='PRE_FLIGHT')why='frozen';
+  /* v57 C-01 P0: while a warning/control sentence holds the yield (or any
+     utterance is STARTING/SPEAKING) NO delayed play path may restart the
+     media element -- that is the iOS char-2 kill. releaseVoiceYield clears
+     voiceYield before checking, and poll recovery retries after voice idle. */
+  var vy=false,vb=false;
+  try{vy=!!(window.RunProMusic&&RunProMusic.getAudioState&&RunProMusic.getAudioState().voiceYield);}catch(e){}
+  try{vb=typeof VoiceApp!=='undefined'&&(VoiceApp.state==='SPEAKING'||VoiceApp.state==='STARTING');}catch(e){}
+  if(vy)why='voice-yield';
+  else if(vb)why='voice-busy';
+  else if(frozen.active||st==='PRE_FLIGHT')why='frozen';
   else if(endLock())why='end-lock';
   else if(st==='RUNNING'&&musicEffective()){ok=true;why='running-music';}
-  else if(Date.now()<explicitUntil&&(st==='STOPPED'||(st==='RUNNING'&&musicEffective()))){ok=true;why='explicit-gesture';}
+  else if(Date.now()<explicitUntil&&musicEffective()&&(st==='STOPPED'||st==='RUNNING')){ok=true;why='explicit-gesture';} /* v57 C-11 */
   else why=st+'/'+(musicEffective()?'music':coachEffective()?'coach':'neither');
-  log('delayed-play-check',{src:src||'',allowed:ok,why:why,musicOn:!!(cur&&cur.musicOn),frozen:frozen.active});
+  lastDenyWhy=ok?'':why;window.__runproV57LastDenyWhy=lastDenyWhy;
+  /* v57 C-12: throttle identical checks so they cannot evict mutex/finish
+     evidence from the 120-event ring */
+  var logKey=(src||'')+'|'+ok+'|'+why,nowMs=Date.now();
+  if(logKey!==lastAllowedLogKey||nowMs-lastAllowedLogAt>5000){
+    lastAllowedLogKey=logKey;lastAllowedLogAt=nowMs;
+    log('delayed-play-check',{src:src||'',allowed:ok,why:why,musicOn:!!(cur&&cur.musicOn),frozen:frozen.active});}
   return ok;}
 window.__runproV56MusicAllowed=musicAllowed;
 window.__runproV55MusicAllowed=musicAllowed;
 window.__runproV56CoachEffective=coachEffective;
+window.__runproV57FadeStale=function(){return musicEffective();};
 window.__runproV56BeatOff=function(){return !!(cur&&!cur.beatOn)};
 window.__runproV56PrimeId=function(){
   if(status()!=='PRE_FLIGHT'||!cur)return null;
@@ -14974,13 +15095,13 @@ function stopMusic(via){
   log('music-stop',{via:via||''});}
 function startMusic(via,fade){
   var id=cur&&cur.musicId;
+  if(fade&&window.RunProMusic&&RunProMusic.fadeIn)try{RunProMusic.fadeIn(280)}catch(e){} /* v57 C-11 fade before play */
   try{if(window.RunProMusic&&RunProMusic.playById)RunProMusic.playById(id);
       else if(window.RunProMusic)RunProMusic.play();}catch(e){}
-  if(fade&&window.RunProMusic&&RunProMusic.fadeIn)try{RunProMusic.fadeIn(280)}catch(e){}
   musicSeenIntent=true;
   log('music-start',{via:via||'',musicId:id||''});}
 function setMusic(on,via,opts){
-  opts=opts||{};
+  opts=opts||{};modeEpoch++;
   if(!cur)loadForRun('setMusic');
   if(on){var wasCoach=cur.coachOn;cur.musicOn=true;cur.coachOn=false;coachGateUntil=0;
     try{if(wasCoach&&typeof VoiceApp!=='undefined')VoiceApp.clear('v56-music-takeover');}catch(e){}
@@ -14988,6 +15109,7 @@ function setMusic(on,via,opts){
   }else{cur.musicOn=false;stopMusic(via);}
   applyCur('setMusic:'+(via||''));log('mutex',{action:on?'music-on':'music-off',via:via||'',cur:snapshotCur()});}
 function setCoach(on,via){
+  modeEpoch++;var myEpoch=modeEpoch;
   if(!cur)loadForRun('setCoach');
   if(on){
     var wasMusic=cur.musicOn;
@@ -14996,7 +15118,7 @@ function setCoach(on,via){
       clearExplicit();
       coachGateUntil=Date.now()+280;fadeUntil=Date.now()+650; /* music fades out before coach speaks */
       if(window.RunProMusic&&RunProMusic.fadeOutStop){
-        try{RunProMusic.fadeOutStop(280,function(){log('music-fade-stop-done',{via:via||''});});}catch(e){stopMusic(via);}
+        try{RunProMusic.fadeOutStop(280,function(){if(myEpoch!==modeEpoch){log('music-fade-stale-dropped',{via:via||''});return;}log('music-fade-stop-done',{via:via||''});});}catch(e){stopMusic(via);} /* v57 C-05 */
       }else stopMusic(via);
       musicSeenIntent=false;
       log('music-stop',{via:(via||'')+':fade'});
@@ -15047,11 +15169,16 @@ function syncFabIcon(){
     if(App.getFabState(p)<=2&&typeof App.setFabMode==='function')App.setFabMode('NORMAL');
   }catch(e){}}
 function lockedNow(){return frozen.active||status()==='PRE_FLIGHT'||endLock()}
+var lockNoticeAt=0;
+function lockNotice(){ /* v57 C-08: every refusal explains why + how to unlock */
+  var now=Date.now();if(now-lockNoticeAt<1200)return;lockNoticeAt=now;
+  notice(status()==='PRE_FLIGHT'||frozen.active?t('freezeLock'):t('endLock'));
+  log('lock-notice',{status:status()});}
 window.addEventListener('pointerup',function(e){
   var b=e.target.closest&&e.target.closest('#cadVoiceBtn');if(!b)return;
   if(status()==='STOPPED')return;
   e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
-  if(lockedNow()){log(status()==='PRE_FLIGHT'?'stick-locked-freeze':'stick-locked-end-countdown',{});return;}
+  if(lockedNow()){log(status()==='PRE_FLIGHT'?'stick-locked-freeze':'stick-locked-end-countdown',{});lockNotice();return;}
   toggleCoach('stick');
   var msg=coachEffective()?t('coachOn'):t('coachOff');
   try{if(window.__RUNPRO_V15__)__RUNPRO_V15__.fadeOut(msg,false);}catch(err){}
@@ -15060,7 +15187,7 @@ window.addEventListener('pointerup',function(e){
 window.addEventListener('click',function(e){
   var btn=e.target.closest&&e.target.closest('[data-cadence-offset]');if(!btn)return;
   if(lockedNow()){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
-    log(status()==='PRE_FLIGHT'?'offset-locked-freeze':'offset-locked-end-countdown',{});return;}
+    log(status()==='PRE_FLIGHT'?'offset-locked-freeze':'offset-locked-end-countdown',{});lockNotice();return;}
   if(cur)window.__runproV56OffsetTap(+btn.dataset.cadenceOffset);
 },true);
 /* freeze / end-lock input guard for player + stick + offset (all input kinds) */
@@ -15079,7 +15206,7 @@ function guardTarget(e){
       try{if(window.RunProMusic&&RunProMusic.getState&&RunProMusic.getState().muted!==freezeVolSnap.muted
         &&RunProMusic.setMaxVolume)RunProMusic.setMaxVolume(freezeVolSnap.volume);}catch(err){}
     }
-    log(status()==='PRE_FLIGHT'?'freeze-player-tap-blocked':'endlock-input-blocked',{type:type});
+    log(status()==='PRE_FLIGHT'?'freeze-player-tap-blocked':'endlock-input-blocked',{type:type});if(type==='pointerdown'||type==='click'||type==='keydown')lockNotice();
   },true);
 });
 /* player entry sync (capture, before music-layer onclick) */
@@ -15118,13 +15245,13 @@ window.addEventListener('click',function(e){
 },true);
 
 /* ---------- voice gate: single classification table ---------- */
-var ALWAYS={control:1,warning:1,emergency:1,'preview-tts':1};
+var ALWAYS={control:1,warning:1,emergency:1,'preview-tts':1,probe:1}; /* v57: probe verifies channel, not coach content */
 function wrapVoice(){
   if(typeof VoiceApp==='undefined'||VoiceApp.__v56Wrapped)return;
   VoiceApp.__v56Wrapped=true;VoiceApp.__v55Wrapped=true;
   var orig=VoiceApp.speakText.bind(VoiceApp);
   VoiceApp.speakText=function(txt,pri,langCode,cb,opts){
-    opts=opts||{};var cat=opts.category||(pri===3?'encourage':pri===1?'warning':'suggestion');
+    opts=opts||{};var cat=(typeof VoiceApp!=='undefined'&&VoiceApp.classify)?VoiceApp.classify(pri,cb,opts):(opts.category||'suggestion'); /* v57 C-04 single truth */
     if(!ALWAYS[cat]&&!coachEffective()){
       log('coach-skip',{category:cat,musicOn:!!(cur&&cur.musicOn),coachOn:!!(cur&&cur.coachOn)});
       if(cb){try{cb(false,'v56-coach-off')}catch(e){}}
@@ -15133,8 +15260,10 @@ function wrapVoice(){
       /* silk switch: same sentence waits out the 280ms music fade,
          re-checked at speak time (mode change meanwhile = skip) */
       log('coach-fade-delay',{category:cat});
+      var myEpoch=modeEpoch; /* v57 C-05: stale delayed sentence never bypasses gate */
       setTimeout(function(){
-        if(!coachEffective()){if(cb){try{cb(false,'v56-coach-off')}catch(e){}}return;}
+        if(myEpoch!==modeEpoch||!coachEffective()){log('coach-fade-delay-stale',{category:cat});
+          if(cb){try{cb(false,'v57-stale-epoch')}catch(e){}}return;}
         orig(txt,pri,langCode,cb,opts);},300);
       return true;}
     if(cat==='warning'||cat==='emergency')log('always-voice',{category:cat,musicEffective:musicEffective()});
@@ -15274,6 +15403,12 @@ window.__runproV56StyleRate=function(kind,value){
   log('settings-draft-style-rate',{kind:kind});
   return true;};
 window.__runproV56DraftRunAudio=function(isNew){
+  if(isNew&&draft){ /* v57 C-09: edited settings draft belongs to the new runner too */
+    captureStyleRate();
+    var copy0=JSON.parse(JSON.stringify(draft));
+    copy0.fixed=stripGroup(normGroup(copy0.fixed,prof()));
+    copy0.lastFinish=null;
+    return copy0;}
   if(isNew){
     var ss=document.getElementById('rmStyleSelect'),rs=document.getElementById('rmRateSlider');
     return{mode:'carry',fixed:stripGroup(normGroup({beatOn:true,offset:0,musicOn:false,
@@ -15287,6 +15422,7 @@ window.__runproV56DraftRunAudio=function(isNew){
     {v:1,at:copy.lastFinish.at||null});
   return copy;};
 window.__runproV56DraftStyleRate=function(isNew){
+  if(isNew&&draft){captureStyleRate();var g0=draftGroup();return{style:g0.style,rate:g0.rate};} /* v57 C-09 */
   if(isNew){var ss=document.getElementById('rmStyleSelect'),rs=document.getElementById('rmRateSlider');
     return{style:ss&&validStyle(ss.value)?ss.value:'default',
       rate:rs?Math.min(2,Math.max(.5,+rs.value||1.08)):1.08};}
@@ -15321,11 +15457,16 @@ function writeFinish(via){
   var owner=curOwner||AppState.state.activeP;
   var p=prof(owner);
   if(!p||!cur){log('finish-skipped',{via:via||'',reason:'no-cur'});return false;}
-  var key=owner+'|'+sessionToken+'|'+(via||'');
+  var key=owner+'|'+sessionToken; /* v57 C-06: via is not part of identity */
   if(writtenKey===key){log('finish-skipped',{via:via||'',reason:'already-written'});return true;}
   ensure(p);
   var prev=p.runAudio.lastFinish?JSON.parse(JSON.stringify(p.runAudio.lastFinish)):null;
-  var g=stripGroup(normGroup(cur,p));g.v=1;g.at=Date.now();
+  /* snapshot frozen at first finish attempt; post-finish taps and retries
+     write the finish-moment state, never live cur */
+  if(!finishSnap||finishSnap.key!==key){
+    var sg=stripGroup(normGroup(cur,p));sg.v=1;sg.at=Date.now();
+    finishSnap={key:key,group:sg};}
+  var g=JSON.parse(JSON.stringify(finishSnap.group));
   p.runAudio.lastFinish=g;
   var ok=false;
   try{ok=!!(window.App&&App.flushProfileData&&App.flushProfileData());}catch(e){ok=false;}
@@ -15381,6 +15522,7 @@ function onStatus(from,to){
   log('status',{from:from,to:to});
   if(to==='PRE_FLIGHT'&&from==='STOPPED'){
     sessionToken++;sessionActive=true;runStartedAt=Date.now();pauseSnap=null;
+    window.__runproV56SetEndLock(false,'run-start'); /* v57 C-02 insurance */
     loadForRun('run-start');
     frozen={active:true,musicOn:!!(cur&&cur.musicOn),playerVisible:false,locked:true};
     applyCur('freeze');applyFrozen();
@@ -15397,10 +15539,12 @@ function onStatus(from,to){
   }else if(to==='RUNNING'&&from==='STOPPED'){
     if(!sessionActive){sessionToken++;sessionActive=true;runStartedAt=Date.now();}
     if(!cur)loadForRun('running-direct');
+    if(cur&&cur.musicOn)startMusic('running-direct',true); /* v57 C-11 */
   }else if(to==='STOPPED'){
     if(from==='PRE_FLIGHT'){
       frozen={active:false,musicOn:false,playerVisible:false,locked:false};
       restoreHost();stopMusic('freeze-cancel');sessionActive=false;pauseSnap=null;
+      window.__runproV56SetEndLock(false,'stopped-preflight'); /* v57 C-02 */
       log('freeze-cancel',{});
     }else{
       /* locked-screen finish: summary deferred, finish is real */
@@ -15414,6 +15558,19 @@ function onStatus(from,to){
 function poll(){
   var st=status(),p=prof();
   if(!cur&&p)loadForRun('poll-init');
+  /* v57 B1: live stash may arrive after init (async IndexedDB restore) */
+  try{var live2=window.__runproV57LiveRunAudio;
+    if(live2&&!liveApplied&&!sessionActive&&(st==='RUNNING'||st==='PAUSED')&&live2.owner===AppState.state.activeP){
+      loadForRun('live-restore');}}catch(e){}
+  /* v57 C-01/C-12 recovery: music intended, voice idle, element paused
+     (denied timer / lost resume) -> retry throttled, manual pause has
+     cur.musicOn=false so it is never resurrected */
+  try{if(st==='RUNNING'&&musicEffective()&&!endLock()&&!frozen.active&&window.RunProMusic&&RunProMusic.getAudioState){
+    var ms0=RunProMusic.getAudioState();
+    var vb0=typeof VoiceApp!=='undefined'&&(VoiceApp.state==='SPEAKING'||VoiceApp.state==='STARTING');
+    if(ms0.playIntent&&ms0.paused&&!ms0.voiceYield&&!vb0&&Date.now()-lastRecoverAt>2500){
+      lastRecoverAt=Date.now();log('poll-music-recover',{});
+      startMusic('poll-recover',false);}}}catch(e){}
   if(p&&p.voiceOn===false&&curOwner===AppState.state.activeP)p.voiceOn=true;
   if(st!==lastStatus){var from=lastStatus;lastStatus=st;onStatus(from,st);}
   if(p&&curOwner!==AppState.state.activeP&&st==='STOPPED'){
@@ -15471,7 +15628,7 @@ function wrapMusic(){
     if(cur&&!cur.musicOn)setMusic(true,'player-play-entry',{noPlay:true});
     return origPlay();};
   RunProMusic.pause=function(){
-    if(cur&&cur.musicOn&&(status()==='RUNNING'||status()==='PAUSED')){
+    if(cur&&cur.musicOn){ /* v57 C-11: STOPPED pause syncs too */
       cur.musicOn=false;clearExplicit();applyCur('player-pause-api');
       log('mutex',{action:'music-off',via:'player-pause-api',cur:snapshotCur()});}
     return origPause();};
@@ -15482,8 +15639,9 @@ function wrapMusic(){
     if(cur&&!cur.musicOn)setMusic(true,'player-next-entry',{noPlay:true});
     return origNext();};
   RunProMusic.playById=function(id){
-    if(status()==='PRE_FLIGHT'||endLock()){log('playById-locked',{});return;}
+    if(status()==='PRE_FLIGHT'||endLock()){log('playById-locked',{});lockNotice();return;}
     if(status()==='PAUSED'){if(cur){cur.musicId=id;}setMusic(true,'playById-paused',{noPlay:true});return;}
+    markExplicit(); /* v57 C-07: STOPPED gesture window, no fake intent */
     if(cur&&!cur.musicOn&&(status()==='RUNNING'||status()==='STOPPED'))
       setMusic(true,'playById-entry',{noPlay:true});
     if(cur&&id)cur.musicId=id;
@@ -15507,7 +15665,7 @@ window.__runproV56Debug=function(){
     lastFinish:ra&&ra.lastFinish?JSON.parse(JSON.stringify(ra.lastFinish)):null,
     sessionLoaded:sessionLoaded?JSON.parse(JSON.stringify(sessionLoaded)):null,
     current:snapshotCur(),ownerPresent:!!curOwner,sessionToken:sessionToken,
-    sessionActive:sessionActive,written:!!writtenKey,lastFlushOk:lastFlushOk,
+    sessionActive:sessionActive,written:writtenKey===(curOwner+'|'+sessionToken),lastFlushOk:lastFlushOk,modeEpoch:modeEpoch,explicitUntil:explicitUntil,coachGateUntil:coachGateUntil, /* v57 C-16 */
     pauseSnap:pauseSnap?JSON.parse(JSON.stringify(pauseSnap)):null,
     endLock:endLock(),
     minimalVoice:!!(typeof AppState!=='undefined'&&AppState.state.minimalVoice),
@@ -15551,13 +15709,16 @@ function init(){
   log('init',{mode:p&&p.runAudio?p.runAudio.mode:null});}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(init,0)});
 else setTimeout(init,0);
-var api={ensure:ensure,loadedGroup:loadedGroup,current:snapshotCur,
+var api={ensure:ensure,loadedGroup:loadedGroup,current:snapshotCur,modeEpoch:function(){return modeEpoch},
   setMusic:setMusic,setCoach:setCoach,writeFinish:writeFinish,debug:window.__runproV56Debug,
   refreshSettings:refreshSettings,_events:function(){return events.slice()},
   _setDraft:function(d){draft=d;draftOwner=AppState.state.activeP;refreshSettings();},
   _draft:function(){return draft}};
-window.__RUNPRO_V56__=api;
+window.__RUNPRO_V57__=api;
+window.__RUNPRO_V56__=api; /* compat: older layers/tests */
 window.__RUNPRO_V55__=api;
+window.__runproV57Debug=window.__runproV56Debug;
+window.__runproV57MusicAllowed=musicAllowed;
 })();
 </script>
 </body>
