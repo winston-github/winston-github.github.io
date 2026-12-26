@@ -3074,6 +3074,8 @@ class AudioEngine {
         return entry;
     }
     unlock() {
+        /* v58: gesture taps during speech must not recreate/resume ctx */
+        try { if (window.__runproVoiceActive&&__runproVoiceActive()) { window.__runproCtxLog&&__runproCtxLog('unlock-deferred-voice',{}); return !!this.ctx; } } catch(e) {}
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
         if (this.ctx && this.ctx.state !== 'closed' && this.ctx.state !== 'interrupted' && this.masterGain && this.duckGain) {
             this.isUnlocked = true;
@@ -3094,6 +3096,7 @@ class AudioEngine {
         } catch(e) { this.isUnlocked=false; this.ctx=null; this.masterGain=null; this.duckGain=null; return false; }
     }
     async recoverAfterBackground(userGesture=false) {
+        try { if (window.__runproVoiceActive&&__runproVoiceActive()) { window.__runproCtxLog&&__runproCtxLog('recoverAfterBackground-deferred-voice',{}); return false; } } catch(e) {}
         const wasArmed=this.isArmed, wasPlaying=(typeof window!=='undefined'&&window.__runproBeatIntent===true)||this.isPlaying, bpm=this.bpm||120;
         if (!this.ctx || this.ctx.state==='closed' || this.ctx.state==='interrupted') { this.isUnlocked=false; if(!this.unlock()) return false; }
         try { window.__runproAssertPlaybackSession&&window.__runproAssertPlaybackSession(); if(this.ctx.state!=='running') await this.ctx.resume(); } catch(e) { if(!userGesture)return false; }
@@ -3105,6 +3108,7 @@ class AudioEngine {
         return true;
     }
     hardReset() {
+        try { if (window.__runproVoiceActive&&__runproVoiceActive()) { window.__runproCtxLog&&__runproCtxLog('hardReset-deferred-voice',{}); return; } } catch(e) {}
         const ctx = this.ctx;
         if (!ctx || ctx.state === 'closed') return;
 
@@ -4046,6 +4050,9 @@ class VoicePlayer {
         this._cancelSynth(why, cur); clearTimeout(this.wd);
         if (cur && this._terminal(cur, 'CANCELLED', why)) { this._emit('end', cur); if (cur.cb) { try { cur.cb(false, why); } catch(e) {} } }
         jobs.forEach(j => { if (this._terminal(j, 'CANCELLED', why) && j.cb) { try { j.cb(false, why); } catch(e) {} } });
+        if (preserve && cur) /* v59: no orphan fragment after revive flush */
+            this._dropQueuedWhere(j => j.group === cur.group,
+                why + '-group-aborted', { allowStartedGroup: true });
         this._forceReleaseDuck();
         if (preserve && this.q.length) setTimeout(() => this._process(), 80);
     }
@@ -4056,6 +4063,11 @@ class VoicePlayer {
         if (job.diag) job.diag.cancelReason = reason;
         if (!this._terminal(job, state, reason)) return false;
         if (this._cur === job) this._cur = null;
+        /* v59: the cancelled job's queued later parts are an orphan
+           fragment now -- drop them, never speak a sentence tail
+           alone (preflight cancel already dropped its parts: no-op) */
+        this._dropQueuedWhere(j => j.group === job.group,
+            reason + '-group-aborted', { allowStartedGroup: true });
         this.state = 'IDLE';
         if (!this.q.length) this.releaseDuck(job.duckToken);
         this._emit('end', job);
@@ -4063,9 +4075,26 @@ class VoicePlayer {
         setTimeout(() => this._process(), 80);
         return true;
     }
-    _dropQueuedWhere(pred, reason) {
+    _dropQueuedWhere(pred, reason, opts) {
+        /* v59: a sentence that has started speaks to its end. Queued
+           later parts of a started group (groupStarted, or same group
+           as the speaking job) are NEVER dropped by priority/adjust
+           paths -- v58 dropped them, so adjust taps and the :45
+           preview audibly truncated encouragement mid-sentence.
+           Only unstarted whole sentences are dropped. Exempt paths
+           (group-aborted after a dead segment, stale-session reset,
+           user-cancelled intro, orphan cleanup after a cancelled
+           current job) pass allowStartedGroup explicitly. */
+        let allowStarted = !!(opts && opts.allowStartedGroup);
         this.q = this.q.filter(j => {
             if (!pred(j)) return true;
+            if (!allowStarted && (j.groupStarted ||
+                (this._cur && j.group === this._cur.group))) {
+                if (j.diag) { j.diag.protectedDropCount =
+                        (j.diag.protectedDropCount || 0) + 1;
+                    j.diag.lastProtectedDropReason = reason; }
+                return true;
+            }
             if (j.category === 'encourage') this._v33LastEncourageQueuedAt = 0;
             if (this._terminal(j, 'SKIPPED', reason) && j.cb) { try { j.cb(false, reason); } catch(e) {} }
             return false;
@@ -4347,7 +4376,9 @@ class VoicePlayer {
                 return drop(why);
             }
             this._dropQueuedWhere(j => !prot(j), 'preview-tts');
-            if (this._cur && !prot(this._cur)) this._cancelCurOnly(this._cur, 'CANCELLED', 'preview-tts');
+            /* v59: speaking sentence finishes whole (incl. queued
+               later parts, protected in _dropQueuedWhere); the
+               preview queues behind it instead of cutting it */
         }
         else if (category === 'preview') this._dropQueuedWhere(j => j.category === 'encourage' || j.category === 'suggestion', 'preview-priority');
         else if (category === 'fuel') this._dropQueuedWhere(j => j.category === 'suggestion', 'fuel-priority');
@@ -4468,8 +4499,8 @@ class VoicePlayer {
         let skippedStale = false;
         while (this.q.length) {
             let j = this.q[0], reason = null;
-            if (j.category === 'encourage' && j.startByWall && Date.now() > j.startByWall) reason = 'start-by-missed';
-            else if (Date.now() - j.ts > (j.expiryMs || 15000)) reason = 'expired';
+            if (!j.groupStarted && j.category === 'encourage' && j.startByWall && Date.now() > j.startByWall) reason = 'start-by-missed';
+            else if (!j.groupStarted && Date.now() - j.ts > (j.expiryMs || 15000)) reason = 'expired'; /* v59: started sentence finishes */
             else if (AppState.state.runStatus !== 'RUNNING' && j.category !== 'control' && j.category !== 'probe' && j.category !== 'preview-tts') reason = 'not-running';
             else if (document.visibilityState === 'hidden' && j.category !== 'preview-tts') reason = 'hidden';
             else if (j.category !== 'preview-tts' && j.sessionId != null && j.sessionId !== this._runSessionId) reason = 'stale-session'; /* v38 */
@@ -4537,7 +4568,7 @@ class VoicePlayer {
                    never speak the next segment into a dead channel */
                 if ((terminalState !== 'COMPLETED' || reason === 'onend-lost' ||
                      reason === 'boundary-stall') && !job.preflightIntro)
-                    this._dropQueuedWhere(j => j.group === job.group, 'group-aborted');
+                    this._dropQueuedWhere(j => j.group === job.group, 'group-aborted', { allowStartedGroup: true }); /* v59 exempt */
                 this._emit('end', job);
                 if (job.cb) { try { job.cb(ok, reason || terminalState); } catch(e) {} }
                 setTimeout(() => this._process(), 60);
@@ -4912,7 +4943,7 @@ class VoicePlayer {
                live/current jobs (preview/control/emergency) untouched */
             this._dropQueuedWhere(j => j.sessionId != null &&
                 j.sessionId < this._runSessionId && j.category !== 'emergency',
-                'new-run-reset');
+                'new-run-reset', { allowStartedGroup: true }); /* v59 exempt */
             this._health = 'healthy'; this._consecFail = 0; /* v49: washUntil kept -- speaking into a zombie OS queue kills the intro */
             this._lastEncourageSlot = -1; this._warnGateState = {};
             this._v34ReturnGateUntil = 0;
@@ -4953,7 +4984,7 @@ class VoicePlayer {
     }
     _pfCancelIntroJobs(pf, reason) {
         /* targeted: never flush emergency/control/other speech */
-        this._dropQueuedWhere(j => j.preflightIntro && j.sessionId === pf.sessionId, reason);
+        this._dropQueuedWhere(j => j.preflightIntro && j.sessionId === pf.sessionId, reason, { allowStartedGroup: true }); /* v59 exempt: explicit cancel */
         if (this._cur && this._cur.preflightIntro && this._cur.sessionId === pf.sessionId)
             this._cancelCurOnly(this._cur, 'CANCELLED', reason);
     }
@@ -8315,7 +8346,7 @@ host.addEventListener('click',e=>{if(e.target.closest('#runMusicPanel'))return;i
     try{if(typeof VoiceApp!=='undefined'&&VoiceApp.state==='SPEAKING'&&!/user|toggle|play/.test(reason||''))return;}catch(e){}
     try{if(window.__runproAudioSession)__runproAudioSession.setMusic(!!playIntent,'music-recover');}catch(e){}
     ensureMusicGraph();
-    if(musicCtx&&(musicCtx.state==='suspended'||musicCtx.state==='interrupted'))musicCtx.resume().catch(()=>{});
+    if(musicCtx&&(musicCtx.state==='suspended'||musicCtx.state==='interrupted')&&!(window.__runproVoiceActive&&__runproVoiceActive()))musicCtx.resume().catch(()=>{}); /* v58 */
     applyMusicVolume();
     if(!playIntent||cur<0||audio.ended)return;
     if(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('recover'))return;
@@ -8585,6 +8616,7 @@ var RecoveryCoordinator = {
 
     _attempt: function (reason) {
         var self = this;
+        if (window.__runproVoiceActive&&__runproVoiceActive()) { try{window.__runproCtxLog&&__runproCtxLog('coordinator-deferred-voice',{reason:reason||''});}catch(e){} this.state='IDLE'; return; } /* v58 */
         var ctx = (typeof AudioApp !== 'undefined' && AudioApp) ? AudioApp.ctx : null;
         var needBeat = beatIntentOn() && (typeof AppState !== 'undefined') &&
             AppState.state && AppState.state.runStatus === 'RUNNING';
@@ -8616,6 +8648,7 @@ var RecoveryCoordinator = {
             var t0 = ctx ? ctx.currentTime : 0;
             if(window.__runproAssertPlaybackSession)window.__runproAssertPlaybackSession(); var resumeP = (ctx && ctx.resume) ? ctx.resume() : Promise.resolve();
             Promise.resolve(resumeP).then(function () {
+                if (window.__runproVoiceActive&&__runproVoiceActive()) { try{window.__runproCtxLog&&__runproCtxLog('coordinator-delayed-deferred-voice',{reason:reason||''});}catch(e){} self.state='IDLE'; return; } /* v58 recheck */
                 /* Re-anchor the beat and fire one audible anchor beat. */
                 try {
                     if (typeof AudioApp !== 'undefined' && AudioApp) {
@@ -9256,6 +9289,7 @@ function makeAudioEngineFacade() {
     get bpm() { return (A && A.bpm) || 120; },
     set bpm(v) { if (A) A.bpm = v; },
     createContext: function () {
+      if (window.__runproVoiceActive&&__runproVoiceActive()) { try{window.__runproCtxLog&&__runproCtxLog('createContext-deferred-voice',{});}catch(e){} return A?A.ctx:null; } /* v58 */
       if (!A) return null;
       var AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
@@ -9281,6 +9315,7 @@ function makeAudioEngineFacade() {
     },
     resumeSync: function () {
       try {
+        if (window.__runproVoiceActive&&__runproVoiceActive()) { try{window.__runproCtxLog&&__runproCtxLog('facadeResume-deferred-voice',{});}catch(e){} return null; } /* v58 */
         if (!A || !A.ctx || !A.ctx.resume) return null;
         if(window.__runproAssertPlaybackSession)window.__runproAssertPlaybackSession(); var p = A.ctx.resume();
         if (p && p.catch) p.catch(function () {});
@@ -9320,6 +9355,7 @@ function verifyBeatAudible() {
 var coord = null; // RunProV5.Coordinator instance (installed below)
 function resumeBeatFromGesture(source) {
   try {
+    if (window.__runproVoiceActive&&__runproVoiceActive()) { try{window.__runproCtxLog&&__runproCtxLog('gesture-resume-deferred-voice',{source:source||''});}catch(e){} return { ok:false, reason:'voice-active' }; } /* v58 */
     var now = Date.now();
     if (typeof AppState === 'undefined' || !AppState.state || AppState.state.runStatus !== 'RUNNING') return { ok: false, reason: 'not-running' };
     if (typeof beatIntentOn === 'function' ? !beatIntentOn() : false) return { ok: false, reason: 'no-intent' };
@@ -9367,12 +9403,14 @@ function resumeBeatFromGesture(source) {
 }
 window.__runproResumeBeatFromGesture = resumeBeatFromGesture;
 function coordinatorResumeAndReanchor() {
+  if (window.__runproVoiceActive&&__runproVoiceActive()) { try{window.__runproCtxLog&&__runproCtxLog('coordReanchor-deferred-voice',{});}catch(e){} return Promise.resolve(false); } /* v58 */
   var ctx = (typeof AudioApp !== 'undefined' && AudioApp) ? AudioApp.ctx : null;
   if (ctx && (ctx.state === 'interrupted' || ctx.state === 'closed')) {
     try { makeAudioEngineFacade().createContext(); ctx = AudioApp.ctx; } catch (e) {}
   }
   if(window.__runproAssertPlaybackSession)window.__runproAssertPlaybackSession(); var p = (ctx && ctx.resume) ? ctx.resume() : Promise.resolve();
   return Promise.resolve(p).then(function () {
+    if (window.__runproVoiceActive&&__runproVoiceActive()) { try{window.__runproCtxLog&&__runproCtxLog('coordReanchor-delayed-deferred-voice',{});}catch(e){} return false; } /* v58 recheck */
     if (typeof AudioApp !== 'undefined' && AudioApp) {
       if (typeof AudioApp.hardReset === 'function') AudioApp.hardReset();
       if (typeof AudioApp.start === 'function' && !AudioApp.isPlaying) AudioApp.start((typeof RunAcc !== 'undefined' && RunAcc.lastGaitBPM) || AudioApp.bpm || 120);
@@ -12978,6 +13016,7 @@ function needRecovery(){
  return false;
 }
 function attemptRecovery(reason,gesture){
+ if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ev('recover.deferred_voice',reason);try{window.__runproCtxLog&&__runproCtxLog('attemptRecovery-deferred-voice',{reason:reason||'',gesture:!!gesture});}catch(e){}return Promise.resolve(false);} /* v58 */
  counters.recoveryAttempts++;
  assertSession();
  var p=profile();
@@ -13006,6 +13045,7 @@ function attemptRecovery(reason,gesture){
  var t0=A.ctx?A.ctx.currentTime:0;
  return new Promise(function(resolve){
   setTimeout(function(){
+   if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ev('recover.delayed_deferred_voice',reason);try{window.__runproCtxLog&&__runproCtxLog('attemptRecovery-delayed-deferred-voice',{reason:reason||''});}catch(e){}resolve(false);return;} /* v58 recheck before recreate */
    var ok=!beatWanted()||(ctxHealthy()&&A.ctx.currentTime>t0+0.001&&A.isPlaying&&!A.isBeatMuted);
    if(!ok&&A.ctx&&(A.ctx.state==='interrupted'||A.ctx.state==='closed')&&attempt>=2){
     /* iOS interrupted context that will not resume: recreate beat ctx.
@@ -13031,7 +13071,7 @@ function scheduleNextRecovery(reason){
 }
 function runRecovery(reason,gesture){
  if(status()!=='RUNNING'){state='OK';attempt=0;return Promise.resolve(true);}
- if((speaking||(window.__runproVoiceActive&&__runproVoiceActive()))&&!gesture){ /* v57 P0 */
+ if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ /* v58: no gesture exception */ try{window.__runproCtxLog&&__runproCtxLog('runRecovery-deferred-voice',{reason:reason||'',gesture:!!gesture});}catch(e){}
   /* During voice: at most one early attempt (handled in onVoiceStart);
      do not fight speech for the audio session. Voice end re-runs this. */
   ev('recover.deferred_voice',reason);return Promise.resolve(false);
@@ -13131,7 +13171,7 @@ A.updateBPM=function(bpm){setBpmPhaseContinuous(bpm);};
 A.scheduler=function(){ensureScheduler();};
 A.hardReset=function(){counters.legacyDelegated++;
  if(status()==='RUNNING'){attempt=0;runRecovery('hardReset',false);}
- else if(A.ctx&&A.ctx.state!=='running'){assertSession();try{var p=A.ctx.resume();if(p&&p.catch)p.catch(function(){});}catch(e){}}};
+ else if(A.ctx&&A.ctx.state!=='running'&&!(window.__runproVoiceActive&&__runproVoiceActive())){assertSession();try{var p=A.ctx.resume();if(p&&p.catch)p.catch(function(){});}catch(e){}}};
 A.recoverAfterBackground=function(gesture){attempt=0;return runRecovery('background',!!gesture);};
 A.reAnchor=function(){if(status()==='RUNNING')anchorGrid('left',70,grid.bpm);};
 A.armSync=function(side){A.isArmed=true;try{window.__runproBeatIntent=true;}catch(e){}
@@ -14370,7 +14410,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v57',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v60',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -15245,7 +15285,7 @@ window.addEventListener('click',function(e){
 },true);
 
 /* ---------- voice gate: single classification table ---------- */
-var ALWAYS={control:1,warning:1,emergency:1,'preview-tts':1,probe:1}; /* v57: probe verifies channel, not coach content */
+var ALWAYS={control:1,warning:1,emergency:1,preview:1,'preview-tts':1,probe:1}; /* v60: :45 speed/grade preview is always-voice (Liu ruling: intro/speed-grade/emergency always speak, music yields); only encourage/fuel/suggestion are coach layer */
 function wrapVoice(){
   if(typeof VoiceApp==='undefined'||VoiceApp.__v56Wrapped)return;
   VoiceApp.__v56Wrapped=true;VoiceApp.__v55Wrapped=true;
@@ -15266,7 +15306,7 @@ function wrapVoice(){
           if(cb){try{cb(false,'v57-stale-epoch')}catch(e){}}return;}
         orig(txt,pri,langCode,cb,opts);},300);
       return true;}
-    if(cat==='warning'||cat==='emergency')log('always-voice',{category:cat,musicEffective:musicEffective()});
+    if(cat==='warning'||cat==='emergency'||cat==='preview')log('always-voice',{category:cat,musicEffective:musicEffective()});
     return orig(txt,pri,langCode,cb,opts);};}
 /* ---------- settings UI ---------- */
 var draft=null,draftOwner=null,snapBefore=null,settingsSaved=false,lastSettingsLang=null,greyNoticeAt=0;
