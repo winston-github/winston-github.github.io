@@ -1844,7 +1844,7 @@ input,select{min-width:0;max-width:100%}
 </div>
 
 <div class="modal-content-scroll" id="summaryContent" style="padding-top:10px;">
-<div style="display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px solid #222; font-size:1.05rem; color:var(--gray-light);"><span data-i18n="lbl_tot_time"></span><span style="color:var(--text-main); font-weight:bold; font-variant-numeric:tabular-nums;" id="sumTimeDisp">--:--</span></div>
+<div style="display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px solid #222; font-size:1.05rem; color:var(--gray-light);"><span id="sumTimeLbl">總時間</span><span style="color:var(--text-main); font-weight:bold; font-variant-numeric:tabular-nums;" id="sumTimeDisp">--:--</span></div>
 <div class="est-bottom-row" id="sumStatsBlock" style="border:none; margin-top:0; padding-top:10px;">
 <div style="display:flex; justify-content:space-between; margin-bottom:4px;"><span id="lblSumDistTitle" data-i18n="sum_dist"></span><span style="color:var(--text-main);" data-bind="sumDist">--</span></div>
 <div style="display:flex; justify-content:space-between; margin-bottom:4px;"><span id="lblSumElevTitle" data-i18n="sum_elev"></span><span style="color:var(--text-main);" data-bind="sumElev">--</span></div>
@@ -1918,7 +1918,7 @@ input,select{min-width:0;max-width:100%}
 <div id="numpadOverlay">
 <div class="numpad-header">
 <span class="numpad-title" id="npTitle">Input</span>
-<span class="numpad-val" id="npVal"></span><button id="npDone" type="button" style="margin-left:auto;min-width:64px;min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid #333;background:#1c1c1e;color:#fff;font-size:1rem;font-weight:700">完成</button>
+<span class="numpad-val" id="npVal"></span><button id="npCancel" type="button" style="margin-left:auto;min-width:64px;min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid #333;background:transparent;color:#fff;font-size:1rem;font-weight:700">取消</button><button id="npDone" type="button" style="margin-left:auto;min-width:64px;min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid #333;background:#1c1c1e;color:#fff;font-size:1rem;font-weight:700">完成</button>
 </div>
 <div class="numpad-grid">
 <button class="np-btn" data-key="1">1</button><button class="np-btn" data-key="2">2</button><button class="np-btn" data-key="3">3</button>
@@ -1930,19 +1930,61 @@ input,select{min-width:0;max-width:100%}
 </div>
 </div>
 
+<script id="runpro-v61-early">
+/* v61 early: fix-hit counters + corrupted-store repair BEFORE app init.
+   No runner names are recorded in repair evidence. */
+(function(){'use strict';
+var V=window.__V61=window.__V61||{fixHits:{},repairs:[],gateLog:[],toastLog:[],numpadLog:[],
+ settingsLog:[],imperialLog:[],summarySource:null,startedAt:Date.now()};
+window.__v61hit=function(n){try{V.fixHits[n]=(V.fixHits[n]||0)+1;}catch(e){}};
+var CATS={FAT_BURN:[0,1,2,9,13,16],ENDURANCE:[2,3,14,18,19,20],HIIT:[4,7,8,10],
+ HILL:[5,6,10,11,12,15,17],WALK:[11,12,13,15,17,20],ULTRA:[21,22,23,24],
+ STEADY:[25,26,27,28,29,30],TENK:[38,39,40,41,42,43],RACE:[31,32,33,34,35,36,37]};
+function num(v,d){v=Number(v);return Number.isFinite(v)?v:d;}
+try{
+ var raw=localStorage.getItem('pro_treadmill_v63');
+ if(raw){var s=JSON.parse(raw);var changed=false;
+  if(s&&typeof s==='object'){
+   var hw=(s.hw&&typeof s.hw==='object')?s.hw:{};
+   var nhw={minSpd:num(hw.minSpd,0.8),maxSpd:num(hw.maxSpd,20),
+     minInc:num(hw.minInc,0),maxInc:num(hw.maxInc,15)};
+   nhw.minSpd=Math.min(60,Math.max(0.1,nhw.minSpd));nhw.maxSpd=Math.min(60,Math.max(0.1,nhw.maxSpd));
+   nhw.minInc=Math.min(40,Math.max(0,nhw.minInc));nhw.maxInc=Math.min(40,Math.max(0,nhw.maxInc));
+   if(nhw.minSpd>nhw.maxSpd){var a=nhw.minSpd;nhw.minSpd=nhw.maxSpd;nhw.maxSpd=a;V.repairs.push('hw-spd-swap');}
+   if(nhw.minInc>nhw.maxInc){var b=nhw.minInc;nhw.minInc=nhw.maxInc;nhw.maxInc=b;V.repairs.push('hw-inc-swap');}
+   if(JSON.stringify(nhw)!==JSON.stringify(s.hw||null)){s.hw=nhw;changed=true;V.repairs.push('hw-defaults');}
+   var ps=(s.profiles&&typeof s.profiles==='object')?s.profiles:{};
+   var keys=Object.keys(ps);
+   if(keys.length&&!ps[s.activeP]){s.activeP=keys[0];changed=true;V.repairs.push('activeP-repoint');}
+   keys.forEach(function(k){var p=ps[k];if(!p||typeof p!=='object')return;
+     if(!CATS[p.lastCat]){p.lastCat='FAT_BURN';changed=true;V.repairs.push('lastCat-reset');}
+     var prog=Number(p.lastProg);
+     if(!Number.isInteger(prog)||prog<0||prog>43){p.lastProg=CATS[p.lastCat][0];changed=true;V.repairs.push('lastProg-reset');}
+     var tt=num(p.tTime,30);var ct=Math.min(1800,Math.max(10,tt));
+     if(ct!==p.tTime){p.tTime=ct;changed=true;V.repairs.push('tTime-clamp');}
+     var tk=num(p.tKm,5);var ck=Math.min(500,Math.max(0.1,tk));
+     if(ck!==p.tKm){p.tKm=ck;changed=true;V.repairs.push('tKm-clamp');}
+   });
+   if(changed){localStorage.setItem('pro_treadmill_v63',JSON.stringify(s));
+     window.__v61hit('corrupt-repair');}
+  }}
+}catch(e){V.repairs.push('repair-error:'+String(e&&e.message||e).slice(0,80));}
+})();
+</script>
+
 <script>
 /** PRO TREADMILL OS (TACTICAL EDITION v95.0 / runpro_v87 preflight recovery) */
 
 const i18n = {
     zh: {
-        tab_settings: "設定", tab_pace: "戰術板", share_friends:"和朋友分享", download_tcx:"下載為 TCX 檔", share_title:"我的跑步機戰術結算", share_recommend:"推薦使用", share_text:"推薦使用", share_failed:"無法開啟分享；已下載圖卡", tcx_failed:"無法建立 TCX 檔", card_title:"跑步機戰術結算", card_duration:"時間", card_distance:"距離", card_pace:"平均配速", card_hr:"平均心率", card_elevation:"爬升", card_calories:"消耗", warp_sync:"正在同步跑步資料...", history_loading:"正在載入訓練紀錄...",
-        lbl_tot_time: "總時間（分鐘）", lbl_tgt_km: "目標（km）", 
+        tab_settings: "選課表", tab_pace: "戰術板", share_friends:"和朋友分享", download_tcx:"下載為 TCX 檔", share_title:"我的跑步機戰術結算", share_recommend:"推薦使用", share_text:"推薦使用", share_failed:"無法開啟分享；已下載圖卡", tcx_failed:"無法建立 TCX 檔", card_title:"跑步機戰術結算", card_duration:"時間", card_distance:"距離", card_pace:"平均配速", card_hr:"平均心率", card_elevation:"爬升", card_calories:"消耗", warp_sync:"正在同步跑步資料...", history_loading:"正在載入訓練紀錄...",
+        lbl_tot_time: "總時間（分鐘）", lbl_tgt_km: "預估里程（km）", 
         lbl_base_mxs: "基準最高速", lbl_base_mns: "基準最低速", lbl_base_mxi: "基準最高坡", lbl_base_mni: "基準最低坡", rm_warm_inc:"暖身坡度", rm_warm_spd:"暖身速度", rm_cool_inc:"緩和坡度", rm_cool_spd:"緩和速度", phase_warm:"暖身", phase_main:"主要訓練", phase_all:"所有訓練", phase_cool:"緩和", 
         hud_phase: "階段", hud_inc: "坡度", hud_spd: "速度", hud_hr: "心率", hud_lac: "乳酸",
         hud_avg: "AVG", hud_max: "MAX", est_kcal: "預估消耗", act_kcal: "實際消耗", est_dist: "預估里程", act_dist: "實際里程", est_elev: "預估爬升", act_elev: "實際爬升",
         r_inc: "坡度", r_spd: "速度", r_dist: "里程", r_pace: "配速", r_hr: "心率", r_lac: "乳酸", r_elev: "爬升",
-        th_time: "時間", th_inc: "坡度", th_spd: "速度", th_phase: "階段", th_hr: "心率", th_lac: "乳酸",
-        btn_runner: "跑者", btn_start: "開始", btn_resume: "繼續", btn_hold: "長按結束", btn_pause: "暫停",
+        th_time: "時間", th_inc: "坡度%", th_spd: "速度", th_phase: "階段", th_hr: "心率 bpm", th_lac: "乳酸 mM",
+        btn_runner: "跑者資料", btn_start: "開始", btn_resume: "繼續", btn_hold: "長按結束", btn_pause: "暫停",
         rm_title: "個人化設定", rm_name: "名稱", rm_phy: "基本生理測量", rm_age: "年齡", rm_wgt: "體重", rm_height: "身高", rm_inseam: "腿長(跨下)",
         rm_adv: "進階生理與極限邊界", rm_rhr: "安靜心率", rm_mhr: "最大心率", rm_smm: "骨骼肌", rm_bf: "體脂肪", rm_vo2: "VO₂Max", rm_ecw: "細胞外水比",
         rm_hw_title: "硬體限制 (絕對防護極限)", rm_hw_mxs: "硬體最高速", rm_hw_mns: "硬體最低速", rm_hw_mxi: "硬體最高坡", rm_hw_mni: "硬體最低坡",
@@ -1996,7 +2038,7 @@ const i18n = {
         sys_sleep: "系統休眠過久，已啟動靜默回溯結算。",
         warn_cheat: "偵測到過度中斷或危險暫停，破壞了持續氧化，訓練效果已降級。",
         warn_warmup: "偵測到長時暫停，心肺已冷卻，請小心恢復訓練，建議手動降速。",
-        lbl_offset_spd: "速度偏移量", lbl_offset_inc: "坡度偏移量",
+        lbl_offset_spd: "速度微調", lbl_offset_inc: "坡度微調",
         fl_slide_unlock: "滑動來解鎖", fl_workout_complete: "訓練已完成，解鎖以查看報表",
         tab_gel: "能量膠", tab_bcaa: "BCAA", tab_minerals: "電解質", fm_vessel: "用什麼裝水", fm_quick_title: "照上次的吃",
         sum_ledger_title: "這場吃了什麼", sum_l_carb: "總碳水", sum_l_bcaa: "總BCAA", sum_l_minerals: "總電解質", sum_l_water: "總飲水量",
@@ -2005,13 +2047,13 @@ const i18n = {
         int_title: "系統中斷", int_keep: "我持續在跑 (補算數據)", int_break: "我剛在休息 (當作暫停)", int_remap: "剩餘時間重新分段（緩入／主段／緩和）", int_remap_hint: "開啟時，剩餘時間會按設定頁的階段分配重新排成緩入／主段／緩和，只影響尚未跑的段落。", int_remap_skip: "剩餘不到 10 分鐘，不重排", int_remap_done: "剩餘課表已重新分段：緩入 {w} 分 / 主段 {m} 分 / 緩和 {c} 分" /* v2.0 9D */
     },
     en: {
-        tab_settings: "Setup", tab_pace: "Tactics", share_friends:"Share with Friends", download_tcx:"Download as TCX", share_title:"My Treadmill Tactical Summary", share_recommend:"Recommended", share_text:"Try this Treadmill OS", share_failed:"Sharing unavailable; the card was downloaded", tcx_failed:"Unable to create TCX file", card_title:"Treadmill Tactical Summary", card_duration:"Duration", card_distance:"Distance", card_pace:"Average Pace", card_hr:"Average HR", card_elevation:"Elevation", card_calories:"Energy", warp_sync:"Syncing run data...", history_loading:"Loading workout history...",
-        lbl_tot_time: "Total time (min)", lbl_tgt_km: "Target (km)", 
+        tab_settings: "Workout", tab_pace: "Tactics", share_friends:"Share with Friends", download_tcx:"Download as TCX", share_title:"My Treadmill Tactical Summary", share_recommend:"Recommended", share_text:"Try this Treadmill OS", share_failed:"Sharing unavailable; the card was downloaded", tcx_failed:"Unable to create TCX file", card_title:"Treadmill Tactical Summary", card_duration:"Duration", card_distance:"Distance", card_pace:"Average Pace", card_hr:"Average HR", card_elevation:"Elevation", card_calories:"Energy", warp_sync:"Syncing run data...", history_loading:"Loading workout history...",
+        lbl_tot_time: "Total time", lbl_tgt_km: "Est. distance (km)", 
         lbl_base_mxs: "Base Max Spd", lbl_base_mns: "Base Min Spd", lbl_base_mxi: "Base Max Inc", lbl_base_mni: "Base Min Inc", rm_warm_inc:"Warm-up Incline", rm_warm_spd:"Warm-up Speed", rm_cool_inc:"Cool-down Incline", rm_cool_spd:"Cool-down Speed", phase_warm:"Warm-up", phase_main:"Main Training", phase_all:"All Programs", phase_cool:"Cool-down", 
         hud_phase: "Phase", hud_inc: "Inc", hud_spd: "Spd", hud_hr: "HR", hud_lac: "Lac",
         hud_avg: "AVG", hud_max: "MAX", est_kcal: "Est. Kcal", act_kcal: "Actual Kcal", est_dist: "Est. Dist", act_dist: "Actual Dist", est_elev: "Est. Elev", act_elev: "Actual Elev",
         r_inc: "INCLINE", r_spd: "SPEED", r_dist: "DIST", r_pace: "PACE", r_hr: "HR", r_lac: "LAC", r_elev: "ELEV",
-        th_time: "Time", th_inc: "Inc", th_spd: "Spd", th_phase: "Phase", th_hr: "HR", th_lac: "Lac",
+        th_time: "Time", th_inc: "Inc%", th_spd: "Speed", th_phase: "Phase", th_hr: "HR bpm", th_lac: "Lac mM",
         btn_runner: "Runner", btn_start: "Start", btn_resume: "Resume", btn_hold: "Hold to end", btn_pause: "Pause",
         rm_title: "Runner Profile", rm_name: "Name", rm_phy: "Basic Metrics", rm_age: "Age", rm_wgt: "Weight", rm_height: "Height", rm_inseam: "Inseam",
         rm_adv: "Advanced & Limits", rm_rhr: "Resting HR", rm_mhr: "Max HR", rm_smm: "Skel. Muscle", rm_bf: "Body Fat", rm_vo2: "VO₂Max", rm_ecw: "ECW/TBW",
@@ -2070,7 +2112,7 @@ const i18n = {
         sys_sleep: "Time-warp detected. Silent simulation applied.",
         warn_cheat: "Excessive pauses disrupted fat oxidation. Efficacy degraded.",
         warn_warmup: "Long pause detected. Cardiovascular system cooled down. Please lower speed manually for safety.",
-        lbl_offset_spd: "Speed Offset", lbl_offset_inc: "Incline Offset",
+        lbl_offset_spd: "Speed adjust", lbl_offset_inc: "Incline adjust",
         fl_slide_unlock: "slide to unlock", fl_workout_complete: "Workout complete. Unlock to view summary.",
         tab_gel: "Gel", tab_bcaa: "BCAA", tab_minerals: "Electrolytes", fm_vessel: "Cup or bottle", fm_quick_title: "Same as last time",
         sum_ledger_title: "What you ate", sum_l_carb: "Carbs", sum_l_bcaa: "BCAA", sum_l_minerals: "Electrolytes", sum_l_water: "Water",
@@ -3696,7 +3738,11 @@ class VoicePlayer {
     _diagPush(d) {
         this._diag.push(d); if (this._diag.length > 120) this._diag.splice(0, this._diag.length - 120);
         clearTimeout(this._diagSaveT);
-        this._diagSaveT = setTimeout(() => { try { localStorage.setItem('runpro_v35_voice_diag', JSON.stringify(this._diag.slice(-120))); } catch(e) {} }, 400);
+        this._diagSaveT = setTimeout(() => { /* v61: never sync-write diag during speech */
+            if (this.state === 'SPEAKING' || this._cur) { this._diagTouch(); return; }
+            const _write = () => { try { localStorage.setItem('runpro_v35_voice_diag', JSON.stringify(this._diag.slice(-120))); } catch(e) {} };
+            if (window.requestIdleCallback) requestIdleCallback(_write, { timeout: 4000 }); else _write();
+        }, 4000);
         return d;
     }
     _newDiag(category, originalText, submittedText, opts) {
@@ -3736,7 +3782,11 @@ class VoicePlayer {
     }
     _diagTouch() { /* persist late-callback evidence into the ring save */
         clearTimeout(this._diagSaveT);
-        this._diagSaveT = setTimeout(() => { try { localStorage.setItem('runpro_v35_voice_diag', JSON.stringify(this._diag.slice(-120))); } catch(e) {} }, 400);
+        this._diagSaveT = setTimeout(() => { /* v61: never sync-write diag during speech */
+            if (this.state === 'SPEAKING' || this._cur) { this._diagTouch(); return; }
+            const _write = () => { try { localStorage.setItem('runpro_v35_voice_diag', JSON.stringify(this._diag.slice(-120))); } catch(e) {} };
+            if (window.requestIdleCallback) requestIdleCallback(_write, { timeout: 4000 }); else _write();
+        }, 4000);
     }
     diagSnapshot() { return JSON.parse(JSON.stringify(this._diag)); }
     snapshot() {
@@ -4100,8 +4150,23 @@ class VoicePlayer {
             return false;
         });
     }
-    dropQueued() { /* adjust buttons: drop queued speech, never cut the speaking sentence, never drop a warning */
-        this._dropQueuedWhere(j => j.category !== 'control' && j.category !== 'warning' && j.category !== 'emergency', 'adjust-drop');
+    dropQueued() { /* v61 P0-3: adjust buttons drop only queued coach-layer
+           encourage/suggestion. Queued ALWAYS whole sentences (control/
+           warning/emergency/preview/preview-tts/probe) and fuel survive:
+           v60 dropped a queued :45 preview behind encouragement and it
+           was never re-spoken. Started sentences protected in
+           _dropQueuedWhere (v59). */
+        if (window.__v61hit) __v61hit('dropQueued-protect');
+        this._dropQueuedWhere(j => j.category === 'encourage' || j.category === 'suggestion', 'adjust-drop');
+    }
+    clearCoachLayer(reason) { /* v61 P0-2: music takeover / coach-off clears
+           ONLY the coach layer. ALWAYS sentences queued or speaking
+           (intro/warning/emergency/:45 preview) are never cut by a mode
+           switch; v60 clear() cancelled them all. */
+        if (window.__v61hit) __v61hit('clearCoachLayer');
+        const coach = j => j && (j.category === 'encourage' || j.category === 'fuel' || j.category === 'suggestion');
+        this._dropQueuedWhere(coach, reason || 'coach-layer-clear', { allowStartedGroup: true });
+        if (coach(this._cur)) this._cancelCurOnly(this._cur, 'CANCELLED', reason || 'coach-layer-clear');
     }
     _returnRecord(reason, action) {
         this._returnLog.push({ at: Date.now(), reason: reason || '', action,
@@ -4308,7 +4373,7 @@ class VoicePlayer {
         else if (status !== 'RUNNING' && category !== 'control' && category !== 'probe') return drop('not-running');
         let p = AppState.state.profiles[AppState.state.activeP];
         if (category !== 'preview-tts' && category !== 'probe') { if (!p) return drop('no-profile'); if (p.voiceOn === false) return drop('voice-off'); if (AppState.state.minimalVoice && pri > 2) return drop('minimal-voice'); }
-        if (document.visibilityState === 'hidden' && category !== 'preview-tts') {
+        if (document.visibilityState === 'hidden' && category !== 'preview-tts' && category !== 'emergency') { /* v61: emergency always speaks */
             if (pri <= 2 && typeof NotificationManager !== 'undefined') NotificationManager.show(txt, pri === 1);
             return drop('hidden');
         }
@@ -4502,7 +4567,7 @@ class VoicePlayer {
             if (!j.groupStarted && j.category === 'encourage' && j.startByWall && Date.now() > j.startByWall) reason = 'start-by-missed';
             else if (!j.groupStarted && Date.now() - j.ts > (j.expiryMs || 15000)) reason = 'expired'; /* v59: started sentence finishes */
             else if (AppState.state.runStatus !== 'RUNNING' && j.category !== 'control' && j.category !== 'probe' && j.category !== 'preview-tts') reason = 'not-running';
-            else if (document.visibilityState === 'hidden' && j.category !== 'preview-tts') reason = 'hidden';
+            else if (document.visibilityState === 'hidden' && j.category !== 'preview-tts' && j.category !== 'emergency') reason = 'hidden'; /* v61 */
             else if (j.category !== 'preview-tts' && j.sessionId != null && j.sessionId !== this._runSessionId) reason = 'stale-session'; /* v38 */
             if (!reason) break;
             this.q.shift(); skippedStale = true;
@@ -4536,7 +4601,7 @@ class VoicePlayer {
                encourage at style rate 1.18 faded at char 4 twice.
                Intro/control and the style preview keep user rate. */
             let rateSource = job.voiceOverride ? 'override' : 'profile';
-            if (!job.voiceOverride && ['encourage','preview','warning','emergency','suggestion','fuel'].includes(job.category)) {
+            if (!job.voiceOverride && ['encourage','preview','warning','emergency','suggestion','fuel','control','probe'].includes(job.category)) {
                 rate = 1.0; rateSource = 'fixed-1.0-v53';
             }
             job._rateSource = rateSource;
@@ -4664,7 +4729,21 @@ class VoicePlayer {
                     (attempt > 1 || job.category === 'preview' || job.category === 'control');
                 if (guardApplies) gap = Math.max(gap, Math.min(guardMs, 3000));
                 if (job.diag && guardApplies) job.diag.musicGuardDelayedMs = gap;
-                if (gap > 0) setTimeout(() => { if (live()) this.synth.speak(msg); }, gap);
+                if (gap > 0) setTimeout(() => { /* v61 P0-4: recheck status/mode/hidden
+                    after the settle gap; v60 spoke into PAUSED/coach-off */
+                    if (!live()) return;
+                    let _st = AppState.state.runStatus, _why = null;
+                    if (_st !== 'RUNNING' && job.category !== 'control' &&
+                        job.category !== 'probe' && job.category !== 'preview-tts') _why = 'attempt-recheck-not-running';
+                    else if (document.visibilityState === 'hidden' &&
+                        job.category !== 'emergency' && job.category !== 'preview-tts') _why = 'attempt-recheck-hidden';
+                    else if ((job.category === 'encourage' || job.category === 'fuel' ||
+                              job.category === 'suggestion') &&
+                             window.__runproV56CoachEffective && !__runproV56CoachEffective())
+                        _why = 'attempt-recheck-coach-off';
+                    if (_why) { if (window.__v61hit) __v61hit('attempt-recheck');
+                        finish('SKIPPED', false, _why); return; }
+                    this.synth.speak(msg); }, gap);
                 else this.synth.speak(msg);
             };
             attemptSpeak();
@@ -4694,9 +4773,18 @@ class VoicePlayer {
                    killed (healthy speech ends by then; expected is
                    rate-scaled). Falls through to the same retry path. */
                 let _noBoundary = !(job.diag && job.diag.boundaryCount >= 1);
+                /* v61 P0-1: speaking/pending=true vetoes the fast verdict.
+                   v60 cancelled a healthy slow sentence ~1.7s after the
+                   last early boundary (char<=6) even while the OS said it
+                   was still speaking -- the strongest in-code suspect for
+                   the 3-4 char cut. A zombie flag still gets an exit, but
+                   only far past expected duration (watchdog backstop). */
+                let _flagsAlive = !!(this.synth && (this.synth.speaking || this.synth.pending));
                 if (_noBoundary) {
                     let _el = nowS - ((job.diag && job.diag.onstartAt) || job.startedAt || nowS);
-                    if (_el < (job.expectedMs || 4000) * 1.15 + 800) return;
+                    let _nbLimit = _flagsAlive ? (job.expectedMs || 4000) * 1.9 + 2500
+                                               : (job.expectedMs || 4000) * 1.15 + 800;
+                    if (_el < _nbLimit) { if (_flagsAlive && window.__v61hit) __v61hit('stall-veto-noboundary'); return; }
                     if (job.diag) job.diag.noBoundaryVerdictAt = nowS;
                 }
                 /* v46: device id138-146 -- boundary stopped at char 2-4
@@ -4714,8 +4802,15 @@ class VoicePlayer {
                 if (_prog0 != null && _prog0 >= 0.5) _stallMs = Math.max(_stallMs, 3500);
                 if (!lastAct || nowS - lastAct < _stallMs) return;
                 if (!this.synth) return;
-                if ((this.synth.speaking || this.synth.pending) &&
-                    !_noBoundary && !(_prog0 != null && _prog0 < 0.5)) return; /* v47 zombie flag */
+                if (_flagsAlive) { /* v61 P0-1 speaking veto (see above) */
+                    let _elapsedAlive = nowS - ((job.diag && job.diag.onstartAt) || job.startedAt || nowS);
+                    let _stallAlive = nowS - lastAct;
+                    if (_stallAlive < Math.max(6000, (job.expectedMs || 4000) * 0.9) ||
+                        _elapsedAlive < (job.expectedMs || 4000) * 1.8 + 2500) {
+                        if (window.__v61hit) __v61hit('stall-veto-speaking');
+                        return;
+                    }
+                }
                 let onstartAt = (job.diag && job.diag.onstartAt) || job.startedAt || nowS;
                 let elapsed = nowS - onstartAt;
                 let progress = (job.diag && typeof job.diag.lastCharIndex === 'number' &&
@@ -4846,7 +4941,7 @@ class VoicePlayer {
         opts = opts || {};
         if (AppState.state.isTimeWarping || AppState.state.runStatus !== 'RUNNING') return;
         let p = AppState.state.profiles[AppState.state.activeP];
-        if (!p || p.voiceOn === false || AppState.state.minimalVoice) {
+        if (!p || p.voiceOn === false) { /* v61: minimalVoice residue must not block warning/emergency evaluation */
             /* v40: encouragement slot while voice-off leaves evidence
                (id30 onward vanished silently); one coalesced diag/minute.
                Slot is NOT consumed here, so toggle-on can still speak. */
@@ -5472,24 +5567,33 @@ class InAppNumpad {
         this.overlay = document.getElementById('numpadOverlay'); this.catcher = document.getElementById('numpadClickCatcher');
         this.valEl = document.getElementById('npVal'); this.titleEl = document.getElementById('npTitle');
         this.targetInput = null; this.valStr = ''; this.isDecimal = false;
-        this.catcher.addEventListener('click', () => this.close());document.getElementById('npDone')?.addEventListener('click',()=>this.close()); /* v45: visible done, pause/end no longer trapped under keypad */
+        /* v61 P0: initial value highlighted (fresh), first key replaces it,
+           nothing applies until Done; Cancel/backdrop discards. v60 applied
+           every keystroke live: typing 45 over 30 gave 3045 -> 2880. */
+        this.fresh = false;
+        this.catcher.addEventListener('click', () => this.cancel());
+        document.getElementById('npDone')?.addEventListener('click',()=>this.done());
+        document.getElementById('npCancel')?.addEventListener('click',()=>this.cancel());
         this.overlay.addEventListener('click', e => {
             let btn = e.target.closest('.np-btn'); if(!btn) return; let key = btn.dataset.key;
-            if(key === 'del') { this.valStr = this.valStr.slice(0, -1); }
-            else if(key === '.') { if(this.isDecimal && !this.valStr.includes('.')) this.valStr += (this.valStr===''?'0.':'.'); }
-            else { if(this.valStr === '0') this.valStr = key; else this.valStr += key; }
+            if(key === 'del') { this.valStr = this.fresh ? '' : this.valStr.slice(0, -1); }
+            else if(key === '.') { if(this.isDecimal) this.valStr = this.fresh ? '0.' : (this.valStr.includes('.') ? this.valStr : this.valStr + (this.valStr===''?'0.':'.')); }
+            else { this.valStr = (this.fresh || this.valStr === '0') ? key : (this.valStr + key).slice(0, 7); }
+            this.fresh = false; this.valEl.classList.remove('v61-fresh');
             this.valEl.textContent = this.valStr || '0';
-            if(this.targetInput) { this.targetInput.value = this.valStr; this.targetInput.dispatchEvent(new Event('input', {bubbles: true})); }
+            /* v61: no live dispatch -- Done applies once */
         });
     }
     open(inputEl, title, isDecimal) {
         if(AppState.state.isDraggingFuel) return;
         if(document.activeElement) document.activeElement.blur();
         AudioApp.setMute(true); this.targetInput = inputEl; let profile=AppState.state.profiles[AppState.state.activeP]||{},lang=profile.lang==='en'?'en':'zh'; let map={Age:['年齡','Age'],Weight:['體重','Weight'],Height:['身高','Height'],Inseam:['腿長（跨下）','Inseam'],SMM:['骨骼肌','Skeletal Muscle'],'Body Fat':['體脂肪','Body Fat'],ECW:['細胞外水比','ECW/TBW'],VO2Max:['最大攝氧量','VO₂Max'],'Base Max Inc':['基準最高坡','Base Max Incline'],'Base Max Spd':['基準最高速','Base Max Speed'],'Warm-up Incline':['暖身坡度','Warm-up Incline'],'Warm-up Speed':['暖身速度','Warm-up Speed'],'Cool-down Incline':['緩和坡度','Cool-down Incline'],'Cool-down Speed':['緩和速度','Cool-down Speed'],'Resting HR':['安靜心率','Resting HR'],'Max HR':['最大心率','Max HR'],'HW Max Inc':['硬體最高坡','Hardware Max Incline'],'HW Max Spd':['硬體最高速','Hardware Max Speed'],'HW Min Inc':['硬體最低坡','Hardware Min Incline'],'HW Min Spd':['硬體最低速','Hardware Min Speed'],'Target Incline (%)':['目標坡度 (%)','Target Incline (%)'],'Target Speed (kph)':['目標速度 (kph)','Target Speed (kph)'],'Target Speed (mph)':['目標速度 (mph)','Target Speed (mph)'],Input:['輸入','Input']}; let pair=map[title]||null; this.titleEl.textContent=pair?pair[lang==='zh'?0:1]:title; this.isDecimal = isDecimal;
-        let _nv=parseFloat(inputEl.value);this.valStr=Number.isFinite(_nv)?String(Math.round(_nv*10)/10):(inputEl.value||'');this.valEl.textContent=this.valStr||'0';{let db=document.getElementById('npDone');if(db)db.textContent=lang==='zh'?'完成':'Done';} /* v45: no raw float */
+        let _nv=parseFloat(inputEl.value);this.valStr=Number.isFinite(_nv)?String(Math.round(_nv*10)/10):(inputEl.value||'');this.valEl.textContent=this.valStr||'0';this.fresh=true;this.valEl.classList.add('v61-fresh');{let db=document.getElementById('npDone');if(db)db.textContent=lang==='zh'?'完成':'Done';let cb=document.getElementById('npCancel');if(cb)cb.textContent=lang==='zh'?'取消':'Cancel';} /* v61 fresh highlight */
         this.overlay.classList.add('show'); this.catcher.classList.add('show');
     }
-    close() { this.overlay.classList.remove('show'); this.catcher.classList.remove('show'); this.targetInput = null; AudioApp.setMute(false); }
+    done() { if(this.targetInput) { this.targetInput.value = this.valStr; this.targetInput.dispatchEvent(new Event('input', {bubbles: true})); } this.close(); }
+    cancel() { this.close(); } /* v61: discard, target untouched */
+    close() { this.overlay.classList.remove('show'); this.catcher.classList.remove('show'); this.targetInput = null; this.fresh = false; this.valEl.classList.remove('v61-fresh'); AudioApp.setMute(false); }
 }
 const Numpad = new InAppNumpad();
 
@@ -5754,7 +5858,7 @@ class AppController {
         });
 
         let tgtEl = document.getElementById('lblTargetKm');
-        if (tgtEl) tgtEl.textContent = isMet ? (p.lang==='zh'?'目標（km）':'Target (km)') : (p.lang==='zh'?'目標（mi）':'Target (mi)');
+        if (tgtEl) tgtEl.textContent = isMet ? (p.lang==='zh'?'預估里程（km）':'Est. distance (km)') : (p.lang==='zh'?'預估里程（mi）':'Est. distance (mi)'); var _stl=document.getElementById('sumTimeLbl'); if(_stl)_stl.textContent=p.lang==='zh'?'總時間':'Total time';
 
         ['Avg','Max','RAvg','RMax','SumAvg','SumMax'].forEach(k => { let el=document.getElementById(`lbl${k}`); if(el) el.textContent = d[k.toLowerCase().includes('avg')?'hud_avg':'hud_max']; });
 
@@ -5960,6 +6064,10 @@ class AppController {
             else if(a === 'tab-matrix') { AppState.state.activeTab = 'matrix'; this.charts.teardown(); this.scrollToRow(); }
             else if(a === 'select-cat') {
                 let cat = t.dataset.cat; if(!PROG_CATEGORIES[cat]) return;
+                if(cat === p.lastCat) { /* v61 A-09: re-tapping the selected
+                    category must not swap the programme under the runner */
+                    NotificationManager.show(p.lang==='zh'?'已經是這個分類，課表不變':'Already this category — workout unchanged', false);
+                    if(window.__v61hit)__v61hit('same-cat-keep'); return; }
                 this.rememberProgramTuning(p, p.lastProg);
                 p.lastCat = cat; if(!p.catMemory) p.catMemory = {};
                 let remembered = Number(p.catMemory[cat]);
@@ -6592,7 +6700,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         if(!hasRoom){
           let zh=p.lang==='zh',direction=isUp?(zh?'提高':'increase'):(zh?'降低':'decrease');
           this.lastAdjustmentFeedback=zh
-            ?`${isSpd?'速度':'坡度'}的目前與後續可調整區段都無法再${direction}，所有相關點已受跑者或硬體邊界限制。`
+            ?`${isSpd?'速度':'坡度'}已經到設定上限，後面的分鐘也無法再${direction}。可到跑者資料檢查最高/最低設定。`
             :`No current or remaining ${isSpd?'speed':'incline'} segment can ${direction}; all relevant points are constrained by runner or hardware limits.`;
           return false;
         }
@@ -6600,8 +6708,8 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         let currentBefore=Number(snapshot[start]?.[key]),currentAfter=Number(solved[start]?.[key]);
         if(Number.isFinite(currentBefore)&&Number.isFinite(currentAfter)&&Math.abs(currentAfter-currentBefore)<=eps&&firstChanged>start){
           let zh=p.lang==='zh';this.lastAdjustmentFeedback=zh
-            ?`偏移已套用；目前分鐘受邊界限制，將從第 ${firstChanged+1} 分鐘的可調整區段開始生效。`
-            :`Offset applied. The current minute is boundary-limited; the change starts at minute ${firstChanged+1}, where range is available.`;
+            ?`已微調；這一分鐘改不動，從第 ${firstChanged+1} 分鐘開始生效。`
+            :`Adjusted. This minute cannot change; it takes effect from minute ${firstChanged+1}.`;
         }
         return true;
       }
@@ -6695,7 +6803,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         let activeRun=AppState.state.runStatus==='RUNNING'||AppState.state.runStatus==='PRE_FLIGHT';
         if(state===1){this._cadenceCloseToken=null;this._resetCadenceChoiceVisuals(false);this.cadenceWakeReturnState=null;}
         let showChoices=(state===1||this.cadenceWakeReturnState!==null)&&activeRun;row.classList.toggle('show',showChoices);row.setAttribute('aria-hidden',showChoices?'false':'true');row.style.display=showChoices?'grid':'';row.style.opacity=showChoices?'1':'';row.style.visibility=showChoices?'visible':'';row.style.pointerEvents=showChoices?'auto':'';trace.classList.toggle('show',state===2&&Math.abs(base.offset)>.0001&&activeRun);
-        row.querySelectorAll('[data-cadence-offset]').forEach(btn=>{let off=Number(btn.dataset.cadenceOffset),m=this.getCadenceModel(spd,inc,p,off),sign=off===0?'Auto':`${off>0?'+':''}${Math.round(off*100)}%`,h=this.getGaitHSL(m.target);btn.innerHTML=`<span class="cadence-main">${m.target}</span><span class="cadence-sub">${sign}</span>`;btn.style.setProperty('--cadence-color',`hsl(${h},100%,60%)`);btn.classList.toggle('selected',Math.abs(off-Number(p.cadenceOffsetPct||0))<.001)});
+        row.querySelectorAll('[data-cadence-offset]').forEach(btn=>{let off=Number(btn.dataset.cadenceOffset),m=this.getCadenceModel(spd,inc,p,off),sign=off===0?(p.lang==='zh'?'自動 步/分':'Auto spm'):`${off>0?'+':''}${Math.round(off*100)}%`,h=this.getGaitHSL(m.target);btn.innerHTML=`<span class="cadence-main">${m.target}</span><span class="cadence-sub">${sign}</span>`;btn.style.setProperty('--cadence-color',`hsl(${h},100%,60%)`);btn.classList.toggle('selected',Math.abs(off-Number(p.cadenceOffsetPct||0))<.001)});
         if(Math.abs(base.offset)>.0001){let sign=`${base.offset>0?'+':'−'}${Math.abs(Math.round(base.offset*100))}%`;trace.textContent=`${base.auto} (Auto) ${sign} = ${base.target}`;}
         }catch(err){console.error('Cadence overlay error:',err);document.getElementById('cadenceTrace')?.classList.remove('show');}
     }
@@ -7216,7 +7324,13 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     }
     _applyRunnerFuelMemory(tab=this.fmState.tab) {
         let m=this._getRunnerFuelMemory(tab), db=FUEL_DB[tab.toUpperCase()]||[];
-        if(!m) return false;
+        if(!m) { /* v61 A-14: no memory -> same defaults the settings
+                     screen shows, not first DB row (32Gi) */
+            const defBrand={gel:'Enervit',bcaa:'BPN',minerals:'Precision Fuel & Hydration'}[tab];
+            const pr=db.find(x=>x.brand===defBrand);
+            if(pr){this.fmState.tab=tab;this.fmState.brand=defBrand;this.fmState.product=pr;
+                if(window.__v61hit)__v61hit('fuel-default-brand');return true;}
+            return false; }
         let pr=db.find(x=>x.brand===m.brand&&x.en===m.productEn);
         if(!pr) return false;
         this.fmState.tab=tab; this.fmState.brand=m.brand; this.fmState.product=pr;
@@ -7719,7 +7833,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
             if (AppState.state.isScreenLocked) {
                 this._pendingSummary = { ms, totMs: histObj.totMs, dKm, dElev, fCal, cCal, actualAvg: histObj.actualAvg, actualMax: histObj.actualMax, isolatedZ, isolatedMatrix, pausePenalty: RunAcc.pausePenalty, fuelLog: validLogs, rawSplits: finalRawSplits };
                 let st = document.getElementById('flStatusText'); if(st) { st.textContent = d.fl_workout_complete; st.classList.add('show'); }
-            } else { this.showSummaryModal(ms, histObj.totMs, dKm, dElev, fCal, cCal, histObj.actualAvg, histObj.actualMax, isolatedZ, isolatedMatrix, RunAcc.pausePenalty, validLogs, finalRawSplits); NotificationManager.show(p.lang==='en'?'Workout saved — summary below':'紀錄已儲存，總結在下方', false); } /* v57 UX manual-end feedback */
+            } else { this.showSummaryModal(ms, histObj.totMs, dKm, dElev, fCal, cCal, histObj.actualAvg, histObj.actualMax, isolatedZ, isolatedMatrix, RunAcc.pausePenalty, validLogs, finalRawSplits); NotificationManager.show(p.lang==='en'?'Saving record — summary below':'正在儲存紀錄，總結在下方', false); /* v61: save bar is the verified signal */ } /* v57 UX manual-end feedback */
         } else { NotificationManager.show(d.warn_short, true); }
 
         AppState.state.fuelingPlans = {}; this.lastFuelPromptKey=''; this.fuelPromptQueue=[]; this.pendingFuelPrompt=null; this.saveData();
@@ -7924,7 +8038,7 @@ var GREET={zh:['跑步沒有奇蹟，只有累積','千里之行，始於足下'
 en:['Discipline equals freedom.','A year from now you may wish you had started today.','It never gets easier. You just get stronger.',"Your body can stand almost anything. It's your mind you have to convince.",'Little by little, a little becomes a lot.','the horizon is near','Run the mile you are in.']};
 var ATTR={zh:['','老子','村上春樹','村上春樹','荀子','',''],
 en:['Jocko Willink','Karen Lamb','','','','','']};
-function lang(){try{var q=JSON.parse(localStorage.getItem('pro_treadmill_v63')||'null'),p=q&&q.profiles&&q.profiles[q.activeP];return p&&p.lang==='en'?'en':'zh';}catch(e){return 'zh';}}
+function lang(){try{var q=JSON.parse(localStorage.getItem('pro_treadmill_v63')||'null'),p=q&&q.profiles&&q.profiles[q.activeP];if(p&&p.lang)return p.lang==='en'?'en':'zh';return /^zh/i.test(navigator.language||'')?'zh':'en';}catch(e){return /^zh/i.test(navigator.language||'')?'zh':'en';}} /* v61: first screen follows device language */
 var L=lang(),now=new Date(),day=now.getDay(),pad=function(n){return String(n).padStart(2,'0');};
 var today=now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate());
 var first=false;try{first=localStorage.getItem('runpro_v27_ritual')!==today;if(first)localStorage.setItem('runpro_v27_ritual',today);}catch(e){first=true;}
@@ -7949,7 +8063,7 @@ if(first){window.__v27Hold=true;if(splash){splash.classList.add('v27-first');spl
   var a2=document.getElementById('v27Attr');if(a2){a2.style.transition='none';a2.style.opacity='1';}}
  else requestAnimationFrame(function(){requestAnimationFrame(function(){
   greet.style.opacity='1';var a3=document.getElementById('v27Attr');if(a3)a3.style.opacity='1';});});
- if(lbl)lbl.textContent=L==='en'?'Openings by runners':'已陪跑者開啟';
+ if(lbl)lbl.textContent=L==='en'?'Openings by runners (times)':'已陪跑者開啟（次）';
  if(splash)splash.addEventListener('pointerdown',enter,{once:true});
  timer=setTimeout(maybeEnter,hold);}
 function showCount(n){if(first&&done)return;countShown=true;if(line)line.hidden=false;if(!num)return;
@@ -8195,11 +8309,16 @@ if(voiceBusy()&&!(playIntent||playing||!audio.paused)){/* v50: starting music un
    switch, a 2.5s guard window delays retry/preview/control speaks. */
 let pendingTrackChange=null,pendingTrackTimer=null;
 window.__runproMusicSwitchLog=window.__runproMusicSwitchLog||[];
-function voiceBusy(){try{return typeof VoiceApp!=='undefined'&&(VoiceApp.state==='SPEAKING'||VoiceApp.state==='STARTING')}catch(e){return false}}
+function voiceBusy(){try{return typeof VoiceApp!=='undefined'&&(VoiceApp.state==='SPEAKING'||VoiceApp.state==='STARTING'||!!VoiceApp._cur||(VoiceApp.q&&VoiceApp.q.some(function(j){return j.groupStarted;})))}catch(e){return false}} /* v61 segment gap */
 function logSwitch(ev,extra){try{window.__runproMusicSwitchLog.push(Object.assign({at:Date.now(),ev,voiceBusy:voiceBusy()},extra||{}));if(window.__runproMusicSwitchLog.length>60)window.__runproMusicSwitchLog.splice(0,window.__runproMusicSwitchLog.length-60)}catch(e){}}
 function deferTrackChange(kind,fn){
-  if(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('deferred-'+kind)){logSwitch('dropped-mode',{kind});return}
-  if(cur>=0&&isStream(RPM_TRACKS[cur])&&kind!=='start'){fn();return} /* radio: never defer/reload; v50 starting radio under voice still defers */
+  /* v61: while voice is busy, queue first -- musicAllowed is false during
+     voice-yield by design, and checking it first silently ate the user's
+     next/playById tap instead of deferring it. Mode is rechecked at exec. */
+  if(!voiceBusy()&&window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('deferred-'+kind)){logSwitch('dropped-mode',{kind});return}
+  /* v61 P1: radio next/repeat also yields -- src/load/play under a live
+     utterance is exactly the action that kills TTS on device. Defer to
+     voice idle like non-stream tracks (cap drops, never executes under voice). */
   if(!voiceBusy()){fn();return}
   pendingTrackChange={kind,fn,at:Date.now(),intentAtDefer:!!playIntent};logSwitch('deferred',{kind});
   clearInterval(pendingTrackTimer);
@@ -8425,7 +8544,7 @@ function bindRunState(){
 }
 bindRunState();
 if(!stateBound){let attempts=0,t=setInterval(()=>{attempts++;if(bindRunState()||attempts>100)clearInterval(t)},50)}
-window.__RPM_TRACKS_V55=RPM_TRACKS;window.RunProMusic={tracks:RPM_TRACKS,playById:id=>{let i=RPM_TRACKS.findIndex(x=>trackId(x)===id);if(i<0)i=RPM_TRACKS.findIndex(x=>/警廣/.test(x.t));if(i>=0)play(i)},primeById:id=>{let i=RPM_TRACKS.findIndex(x=>trackId(x)===id);if(i>=0){cur=i;primePausedTrack()}},stopManual:()=>{playIntent=false;manualStreamStop=!!(cur>=0&&isStream(RPM_TRACKS[cur]));clearStreamTimers();clearTimeout(failureTimer);failureTimer=null;clearTimeout(loadTimer);resumeVisible=false;resumeRun=false;voiceYield=null;clearTimeout(voiceYieldResumeTimer);voiceYieldResumeTimer=null;pendingTrackChange=null;clearInterval(pendingTrackTimer);clearInterval(fadeTimer);fadeTimer=null;fadeFactor=1;try{applyMusicVolume()}catch(e){}try{audio.pause()}catch(e){}playing=false;icon.innerHTML=PLAY},enterPreflight:()=>{if(window.__runproV56PrimeId&&__runproV56PrimeId()===''){host.classList.remove('music-open');panel.setAttribute('aria-hidden','true');return;}preflightPinned=true;clearTimeout(timer);host.classList.add('music-open');panel.setAttribute('aria-hidden','false');primePausedTrack();prepareTrackText(true)},show:()=>show(false),hide:()=>hide(true),play:()=>{if(!playing)toggle()},pause:()=>pauseSmart('manual'),next,setRepeat:v=>{repeatOne=!!v;rememberMode();syncModeUI()},setDuck:setMusicDuck,recover:recoverMusicAudio,yieldForVoice,releaseVoiceYield,getAudioState:()=>({playIntent,playing,paused:audio.paused,ended:audio.ended,ctxState:musicCtx?musicCtx.state:null,duckFactor,volume:maxMusicVolume,readyState:audio.readyState,streamWaiting,streamRetryCount,isStream:cur>=0&&isStream(RPM_TRACKS[cur]),musicGuardUntil:window.__runproMusicGuardUntil||0,pendingTrackChange:!!pendingTrackChange,voiceYield:!!voiceYield}) /* v40 diag truth */,setMaxVolume:setMaxMusicVolume,getMaxVolume:()=>maxMusicVolume,getState:()=>({cur,trackUrl:cur>=0?trackId(RPM_TRACKS[cur]):'',repeatOne,volume:maxMusicVolume,muted:isMusicMuted,playIntent,resumeVisible,resumeRun}),fadeIn:ms=>{fadeFactor=0;applyMusicVolume();fadeTo(1,ms||280);},fadeOutStop:(ms,cb)=>{const _fadeIntentAtStart=playIntent;fadeTo(0,ms||280,()=>{if(window.__runproV57FadeStale&&__runproV57FadeStale()){if(cb)cb();return;}playIntent=false; /* v57 C-05 */manualStreamStop=!!(cur>=0&&isStream(RPM_TRACKS[cur]));clearStreamTimers();clearTimeout(failureTimer);failureTimer=null;resumeVisible=false;resumeRun=false;voiceYield=null;clearTimeout(voiceYieldResumeTimer);voiceYieldResumeTimer=null;pendingTrackChange=null;clearInterval(pendingTrackTimer);try{audio.pause()}catch(e){}playing=false;icon.innerHTML=PLAY;fadeFactor=1;try{applyMusicVolume()}catch(e){}if(cb)cb();});},clearResumeFlags:()=>{resumeVisible=false;resumeRun=false;},restoreState:s=>{if(!s||typeof s!=='object')return;let idx=Number.isInteger(s.cur)?s.cur:-1;if(s.trackUrl){const found=RPM_TRACKS.findIndex(x=>trackId(x)===s.trackUrl);if(found>=0)idx=found}if(idx>=0&&idx<RPM_TRACKS.length){cur=idx;primePausedTrack()}repeatOne=!!s.repeatOne;playIntent=!!s.playIntent;resumeVisible=!!s.resumeVisible;resumeRun=!!s.resumeRun;rememberMode();syncModeUI();if(Number.isFinite(+s.volume))setMaxMusicVolume(+s.volume)}};})();</script>
+window.__RPM_TRACKS_V55=RPM_TRACKS;window.RunProMusic={tracks:RPM_TRACKS,playById:id=>{let i=RPM_TRACKS.findIndex(x=>trackId(x)===id);if(i<0)i=RPM_TRACKS.findIndex(x=>/警廣/.test(x.t));if(i>=0){if(voiceBusy())deferTrackChange('playById',()=>play(i));else play(i)}} /* v61 yield */,primeById:id=>{let i=RPM_TRACKS.findIndex(x=>trackId(x)===id);if(i>=0){cur=i;primePausedTrack()}},stopManual:()=>{playIntent=false;manualStreamStop=!!(cur>=0&&isStream(RPM_TRACKS[cur]));clearStreamTimers();clearTimeout(failureTimer);failureTimer=null;clearTimeout(loadTimer);resumeVisible=false;resumeRun=false;voiceYield=null;clearTimeout(voiceYieldResumeTimer);voiceYieldResumeTimer=null;pendingTrackChange=null;clearInterval(pendingTrackTimer);clearInterval(fadeTimer);fadeTimer=null;fadeFactor=1;try{applyMusicVolume()}catch(e){}try{audio.pause()}catch(e){}playing=false;icon.innerHTML=PLAY},enterPreflight:()=>{if(window.__runproV56PrimeId&&__runproV56PrimeId()===''){host.classList.remove('music-open');panel.setAttribute('aria-hidden','true');return;}preflightPinned=true;clearTimeout(timer);host.classList.add('music-open');panel.setAttribute('aria-hidden','false');primePausedTrack();prepareTrackText(true)},show:()=>show(false),hide:()=>hide(true),play:()=>{if(!playing)toggle()},pause:()=>pauseSmart('manual'),next,setRepeat:v=>{repeatOne=!!v;rememberMode();syncModeUI()},setDuck:setMusicDuck,recover:recoverMusicAudio,yieldForVoice,releaseVoiceYield,getAudioState:()=>({playIntent,playing,paused:audio.paused,ended:audio.ended,ctxState:musicCtx?musicCtx.state:null,duckFactor,volume:maxMusicVolume,readyState:audio.readyState,streamWaiting,streamRetryCount,isStream:cur>=0&&isStream(RPM_TRACKS[cur]),musicGuardUntil:window.__runproMusicGuardUntil||0,pendingTrackChange:!!pendingTrackChange,voiceYield:!!voiceYield}) /* v40 diag truth */,setMaxVolume:setMaxMusicVolume,getMaxVolume:()=>maxMusicVolume,getState:()=>({cur,trackUrl:cur>=0?trackId(RPM_TRACKS[cur]):'',repeatOne,volume:maxMusicVolume,muted:isMusicMuted,playIntent,resumeVisible,resumeRun}),fadeIn:ms=>{fadeFactor=0;applyMusicVolume();fadeTo(1,ms||280);},fadeOutStop:(ms,cb)=>{const _fadeIntentAtStart=playIntent;fadeTo(0,ms||280,()=>{if(window.__runproV57FadeStale&&__runproV57FadeStale()){if(cb)cb();return;}playIntent=false; /* v57 C-05 */manualStreamStop=!!(cur>=0&&isStream(RPM_TRACKS[cur]));clearStreamTimers();clearTimeout(failureTimer);failureTimer=null;resumeVisible=false;resumeRun=false;voiceYield=null;clearTimeout(voiceYieldResumeTimer);voiceYieldResumeTimer=null;pendingTrackChange=null;clearInterval(pendingTrackTimer);try{audio.pause()}catch(e){}playing=false;icon.innerHTML=PLAY;fadeFactor=1;try{applyMusicVolume()}catch(e){}if(cb)cb();});},clearResumeFlags:()=>{resumeVisible=false;resumeRun=false;},restoreState:s=>{if(!s||typeof s!=='object')return;let idx=Number.isInteger(s.cur)?s.cur:-1;if(s.trackUrl){const found=RPM_TRACKS.findIndex(x=>trackId(x)===s.trackUrl);if(found>=0)idx=found}if(idx>=0&&idx<RPM_TRACKS.length){cur=idx;primePausedTrack()}repeatOne=!!s.repeatOne;playIntent=!!s.playIntent;resumeVisible=!!s.resumeVisible;resumeRun=!!s.resumeRun;rememberMode();syncModeUI();if(Number.isFinite(+s.volume))setMaxMusicVolume(+s.volume)}};})();</script>
 <script id="runpro-enhanced-v04-ultra-patch">
 /* v04 ultra-distance hardening: bounded export density and serialized iOS audio recovery. */
 (() => {
@@ -10413,6 +10532,7 @@ window.__RUNPRO_V9__={VERSION:'9.0',errors:errors};
 'use strict';
 var STR={
  zh:{help:'說明',helpTitle:'操作說明',topics:[
+['怎麼開始','在「選課表」挑分類與課表，確認總時間，按右下「開始」。第一次先點左下「跑者資料」填年齡、體重與跑步機最高速度/坡度，預設值不是你的。'],
 ['左右黑圓圈','點按切換步態／狀態；長按找回節奏。節奏音或閃爍不見時，點黑圓圈或步頻黑區可強制恢復；平常會自動恢復，不用做任何事。'],
 ['步頻黑區','點按顯示步頻五選一，選擇偏移；也是強制恢復節奏的點按區。'],
 ['刪除紀錄','在歷史長按一筆紀錄，出現垃圾桶後點按刪除，刪除後可復原；「清空」會刪掉這位跑者的全部紀錄。'],
@@ -10420,6 +10540,7 @@ var STR={
 ['重置偏移','長按課表會重置速度／坡度偏移，重置後可復原。'],
 ['結束跑步','長按結束按鈕（或右滑）結束；手抖移動一點不會取消。']]},
  en:{help:'Help',helpTitle:'How it works',topics:[
+['How to start','Pick a category and workout, check total time, tap Start. First time, open Runner (bottom left) and enter age, weight and treadmill max speed/incline — defaults are not yours.'],
 ['Black circles','Tap to cycle gait/state; long-press to resync rhythm. If the beat or flashing disappears, tap a black circle or the cadence area to force-restore; normally it recovers automatically.'],
 ['Cadence area','Tap to show the five cadence choices and pick an offset; also a force-restore tap target.'],
 ['Delete a record','Long-press a history record, then tap the trash icon; undo is available. "Clear all" deletes every record for this runner.'],
@@ -10957,8 +11078,8 @@ mixedAuto:'這款膠吸收較快，每小時最多吃 90 克',
 mixedSingle:'一般膠，每小時最多吃 60 克',
 pinned:'已移到第 {m} 分鐘，固定住，系統不會再移動',
 pinEdit:'已固定住，系統不會移動這筆',
-carryPrefix:'要帶：',
-carryEmpty:'要帶：還沒排補給，長按分鐘加入或自動排',
+carryPrefix:'補給要帶：',
+carryEmpty:'補給要帶：還沒排，長按分鐘加入或自動排',
 cascadeQ:'後面系統排的要一起往後移嗎？',cascadeYes:'一起往後移',
 cascadeNo:'只動這筆',
 sameMin:'同一分鐘兩包膠，一次吃進 {g} 克碳水',
@@ -11002,7 +11123,7 @@ acctShortD:'（最早第 {x} 分鐘、最後 {y} 分鐘不排）',
 acctOffD:'（點跑者→補給計畫打開）',acctFullD:'（已經有 {n} 筆）',
 acctSkipD:'（這場很短；想吃可長按分鐘自己加）',
 vetoSettings:'你刪掉過，暫停排程中（系統不會排這些分鐘）',
-notReached:'沒吃到',sumNone:'這場沒有排補給',
+notReached:'沒吃到',sumNone:'這場未排補給（開關開著也要排了才算；長按戰術板分鐘可排）',
 dragWarm:'（熱身時）',dragTail:'（快結束了）',
 ariaEntry:'第 {m} 分鐘 {c} {o}'},
 en:{group:'Fueling Plan',gel:'Gel',bcaa:'BCAA',min:'Electrolytes',
@@ -11051,8 +11172,8 @@ mixedAuto:'This gel absorbs faster; up to 90 grams per hour',
 mixedSingle:'Regular gel; up to 60 grams per hour',
 pinned:'Moved to minute {m} and fixed in place; it will not be moved again',
 pinEdit:'Fixed in place; this entry will not be moved',
-carryPrefix:'Bring: ',
-carryEmpty:'Bring: nothing yet; long-press a minute to add',
+carryPrefix:'Bring fuel: ',
+carryEmpty:'Bring fuel: nothing scheduled yet; long-press a minute to add',
 cascadeQ:'Move the later scheduled ones later too?',
 cascadeYes:'Move them all later',cascadeNo:'Only this one',
 sameMin:'Two gels in one minute: {g} grams of carbs at once',
@@ -13567,7 +13688,13 @@ function assertS(){counters.asserts++;try{return window.__runproAudioSession?__r
 ['pointerdown','touchstart','keydown'].forEach(function(ev){document.addEventListener(ev,assertS,{capture:true,passive:true});});
 var lastCtx=null;
 window.__runproCtxTimeline=window.__runproCtxTimeline||[];
-function voiceActiveV57(){try{return typeof VoiceApp!=='undefined'&&(VoiceApp.state==='SPEAKING'||VoiceApp.state==='STARTING');}catch(e){return false;}}
+function voiceActiveV57(){try{ /* v61 P0-4: segment-gap blind spot closed --
+     a started sentence with queued later parts is still voice-active, so
+     gesture/recovery ctx.resume cannot intrude between segments. */
+     if(typeof VoiceApp==='undefined')return false;
+     if(VoiceApp.state==='SPEAKING'||VoiceApp.state==='STARTING'||VoiceApp._cur)return true;
+     return !!(VoiceApp.q&&VoiceApp.q.some(function(j){return j.groupStarted;}));
+    }catch(e){return false;}}
 window.__runproVoiceActive=voiceActiveV57;
 function ctxLog(ev,extra){try{window.__runproCtxTimeline.push(Object.assign({at:Date.now(),ev:ev,
   ctxState:(typeof AudioApp!=='undefined'&&AudioApp.ctx)?AudioApp.ctx.state:null,
@@ -14410,7 +14537,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v60',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v61',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -14418,6 +14545,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
     };
     try { payload.runAudio = window.__runproV56Debug ? __runproV56Debug() : null; } catch (e) { payload.runAudio = null; } /* v57 C-16 pending too */
     payload.ctxTimeline = (window.__runproCtxTimeline || []).slice(); /* v57 P0 */
+    try { payload.v61 = window.__runproV61Debug ? __runproV61Debug() : null; } catch (e) { payload.v61 = null; } /* v61 debug expansion */
     payload.beatYieldLog = (window.__runproBeatYieldLog || []).slice();
     if (final) {
       try {
@@ -15144,7 +15272,7 @@ function setMusic(on,via,opts){
   opts=opts||{};modeEpoch++;
   if(!cur)loadForRun('setMusic');
   if(on){var wasCoach=cur.coachOn;cur.musicOn=true;cur.coachOn=false;coachGateUntil=0;
-    try{if(wasCoach&&typeof VoiceApp!=='undefined')VoiceApp.clear('v56-music-takeover');}catch(e){}
+    try{if(wasCoach&&typeof VoiceApp!=='undefined'&&VoiceApp.clearCoachLayer)VoiceApp.clearCoachLayer('v61-music-takeover');}catch(e){} /* v61 P0-2: only coach layer */
     if(status()==='RUNNING'&&!opts.noPlay)startMusic(via,opts.fade!==false&&via!=='player-play-entry'&&via!=='player-next-entry');
   }else{cur.musicOn=false;stopMusic(via);}
   applyCur('setMusic:'+(via||''));log('mutex',{action:on?'music-on':'music-off',via:via||'',cur:snapshotCur()});}
@@ -15152,6 +15280,7 @@ function setCoach(on,via){
   modeEpoch++;var myEpoch=modeEpoch;
   if(!cur)loadForRun('setCoach');
   if(on){
+    try{if(typeof AppState!=='undefined')AppState.state.minimalVoice=false;}catch(e){} /* v61 */
     var wasMusic=cur.musicOn;
     cur.musicOn=false;cur.coachOn=true;
     if(wasMusic){
@@ -15163,7 +15292,13 @@ function setCoach(on,via){
       musicSeenIntent=false;
       log('music-stop',{via:(via||'')+':fade'});
     }
-  }else cur.coachOn=false;
+  }else{cur.coachOn=false;
+    /* v61 P1: coach-off clears queued coach layer (symmetric with music
+       takeover); ALWAYS queue survives, speaking sentence finishes. */
+    try{if(typeof VoiceApp!=='undefined'&&VoiceApp._dropQueuedWhere)
+      VoiceApp._dropQueuedWhere(function(j){return j.category==='encourage'||j.category==='fuel'||j.category==='suggestion';},
+        'v61-coach-off');}catch(e){} /* no allowStartedGroup: speaking sentence finishes whole */
+    try{if(typeof AppState!=='undefined')AppState.state.minimalVoice=false;}catch(e){}}
   applyCur('setCoach:'+(via||''));log('mutex',{action:on?'coach-on':'coach-off',via:via||'',cur:snapshotCur()});}
 function toggleCoach(via){
   if(musicEffective())setCoach(true,via||'stick');
@@ -15363,6 +15498,8 @@ function refreshSettings(){
   var offBtns=OFFS.map(function(o){var lbl=o===0?t('auto'):((o>0?'+':'')+Math.round(o*100)+'%');
     return '<button type="button" class="v55-off'+(grp.offset===o?' active':'')+'" data-v55-offset="'+o+'"'+(grey?' aria-disabled="true" tabindex="-1"':'')+'>'+esc(lbl)+'</button>'}).join('');
   var kept=detachStyleRate(); /* v56: never let innerHTML destroy moved nodes */
+  var voiceField=document.getElementById('rmVoiceSelect')&&document.getElementById('rmVoiceSelect').closest('.tts-pref-field');
+  if(voiceField&&voiceField.parentNode)voiceField.parentNode.removeChild(voiceField); /* v61 A-15 */
   box.innerHTML=
    '<div class="v55-row"><span class="v55-name">'+esc(t('carry'))+' / '+esc(t('fixed'))+'</span>'
    +'<div class="v55-seg"><button type="button" data-v55-mode="carry" class="'+(draft.mode==='carry'?'active':'')+'">'+esc(t('carry'))+'</button>'
@@ -15375,14 +15512,17 @@ function refreshSettings(){
    +'<div class="v55-row"><span class="v55-name">'+esc(t('coach'))+'</span>'+switchHTML('coach',grp.coachOn,t('coach'),grey)
    +'<span id="v55StyleSlot"></span></div>'
    +'<div class="v55-row" id="v55RateSlot"></div>'
+   +'<div class="v55-row" id="v61VoiceSlot"></div>'
+   +(grey?'<div class="v61-note" id="v61CarryHint">'+(lang()==='en'?'Carry-last mode cannot be edited here. Switch to Fixed start to change these.':'延續上次設定時不能改；切到固定初始設定後可調整。')+'</div>':'')
    +(grp._invalidMusic?'<div class="v55-note">'+esc(t('invalid'))+'</div>':'')
    +'</div>';
   if(kept.sf)document.getElementById('v55StyleSlot').appendChild(kept.sf);
   if(kept.rf)document.getElementById('v55RateSlot').appendChild(kept.rf);
+  if(voiceField)document.getElementById('v61VoiceSlot').appendChild(voiceField); /* v61 */
   var ss=document.getElementById('rmStyleSelect'),rs=document.getElementById('rmRateSlider');
-  if(ss){ss.disabled=grey;ss.setAttribute('aria-disabled',String(grey));
+  if(ss){ss.disabled=grey||grp.musicOn;ss.setAttribute('aria-disabled',String(grey||grp.musicOn)); /* v61 music greys coach style */
     if([].some.call(ss.options,function(o){return o.value===grp.style}))ss.value=grp.style;}
-  if(rs){rs.disabled=grey;rs.setAttribute('aria-disabled',String(grey));
+  if(rs){rs.disabled=grey||grp.musicOn;rs.setAttribute('aria-disabled',String(grey||grp.musicOn)); /* v61 */
     rs.value=grp.rate;var out=document.getElementById('rmRateValue');
     if(out)out.textContent=(+grp.rate).toFixed(2)+'x';}
   wireSettings(grey);}
@@ -15761,5 +15901,408 @@ window.__runproV57Debug=window.__runproV56Debug;
 window.__runproV57MusicAllowed=musicAllowed;
 })();
 </script>
+<style id="runpro-v61-style">
+/* v61: 320px English Pause/Resume never truncates; touch targets >=44;
+   grey-but-ON switches stay recognisable; numpad fresh highlight. */
+@media(max-width:380px){
+ footer .btn-ctrl,.btn-ctrl{gap:4px!important;padding:0 6px!important;font-size:.92rem!important}
+ .btn-ctrl svg{width:18px!important;height:18px!important}
+ .btn-ctrl span{overflow:visible!important;text-overflow:clip!important}
+ #runnerModal .modal-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+ .seg-btn{font-size:.82rem!important;padding-left:2px!important;padding-right:2px!important;overflow:hidden;text-overflow:ellipsis}
+}
+.dial-window-wrap{grid-template-columns:44px minmax(0,1fr) 44px!important}
+.dial-btn-mini{width:44px!important;min-width:44px!important;height:44px!important;display:flex;align-items:center;justify-content:center}
+.cadence-choice{min-height:44px!important}
+#energyPill,.energy-pill{min-height:44px!important}
+.v55-grey .v22-switch.on{opacity:1!important}
+.v55-grey{opacity:.72}
+.numpad-val.v61-fresh{background:#0a84ff;border-radius:8px;padding:2px 12px}
+#v61PreflightHint,#v61PausedLabel{position:fixed;left:50%;transform:translateX(-50%);
+ top:calc(env(safe-area-inset-top,0px) + 64px);z-index:24000;pointer-events:none;
+ background:rgba(20,20,22,.92);color:#fff;border:1px solid #444;border-radius:999px;
+ padding:8px 16px;font-size:.95rem;font-weight:800;white-space:nowrap;display:none}
+#v61PausedLabel{color:var(--neon-yellow,#ffd60a)}
+.v61-note{font-size:.8rem;color:#aeaeb2;line-height:1.45;padding:6px 2px}
+#v61SplashSkip{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 28px);
+ left:0;right:0;text-align:center;color:#8e8e93;font-size:.85rem;font-weight:700}
+</style>
+<script id="runpro-v61-integration">
+(function(){'use strict';
+var V=window.__V61=window.__V61||{fixHits:{},repairs:[],gateLog:[],toastLog:[],numpadLog:[],
+ settingsLog:[],imperialLog:[],summarySource:null,startedAt:Date.now()};
+window.__v61hit=window.__v61hit||function(n){V.fixHits[n]=(V.fixHits[n]||0)+1;};
+function hit(n){window.__v61hit(n);}
+function pushLog(arr,item){try{arr.push(item);if(arr.length>120)arr.splice(0,arr.length-120);}catch(e){}}
+function prof(){try{return AppState.state.profiles[AppState.state.activeP]||{};}catch(e){return{};}}
+function zh(){return prof().lang!=='en';}
+function status(){try{return AppState.state.runStatus;}catch(e){return'';}}
+function clone(x){return x==null?x:JSON.parse(JSON.stringify(x));}
+
+/* minimalVoice residue: clear on boot (evaluate no longer blocks warnings) */
+try{if(typeof AppState!=='undefined'&&AppState.state.minimalVoice){
+  AppState.state.minimalVoice=false;hit('minimalVoice-clear-boot');}}catch(e){}
+setTimeout(function(){try{if(AppState.state.minimalVoice){
+  AppState.state.minimalVoice=false;hit('minimalVoice-clear-late');}}catch(e){}},2500);
+
+/* splash skip hint (first load only; splash itself handles tap) */
+try{var splash=document.getElementById('splashScreen');
+ if(splash&&!document.getElementById('v61SplashSkip')){
+  var sk=document.createElement('div');sk.id='v61SplashSkip';
+  var navZh=/^zh/i.test(navigator.language||'');
+  var hasStore=false;try{hasStore=!!localStorage.getItem('pro_treadmill_v63');}catch(e){}
+  sk.textContent=(!hasStore&&!navZh)?'Tap to skip':'點按跳過';
+  splash.appendChild(sk);}}catch(e){}
+
+/* preflight waiting hint + paused label (status, not a teaching banner) */
+var pf=document.createElement('div');pf.id='v61PreflightHint';document.body.appendChild(pf);
+var pl=document.createElement('div');pl.id='v61PausedLabel';document.body.appendChild(pl);
+var note=document.createElement('div');note.id='v61TacticsNote';note.className='v61-note';
+function uiTick(){
+ try{
+  var st=status();
+  pf.style.display=st==='PRE_FLIGHT'?'block':'none';
+  if(st==='PRE_FLIGHT')pf.textContent=zh()?'正在播報開跑說明…聽完自動開始，可按取消'
+    :'Announcing the start briefing… run starts after, or tap Cancel';
+  pl.style.display=st==='PAUSED'?'block':'none';
+  if(st==='PAUSED')pl.textContent=zh()?'已暫停':'Paused';
+  /* tactics estimate note, inserted once above the minute list */
+  var list=document.getElementById('previewList');
+  if(list&&list.parentNode&&!document.getElementById('v61TacticsNote')){
+    list.parentNode.insertBefore(note,list);}
+  if(note.parentNode)note.textContent=zh()?'心率與乳酸是預估值，不是量測值'
+    :'Heart rate and lactate are estimates, not measurements';
+  /* history empty state: hide zero stats + clear button; GAP one term */
+  var hc=document.getElementById('historyContent');
+  var hm=document.getElementById('historyModal');
+  if(hc&&hm&&hm.classList.contains('show')){
+    var empty=hc.querySelector('.empty-state');
+    var isEmpty=!!empty&&/尚無|No .*record|no records/i.test(empty.textContent||'');
+    Array.prototype.forEach.call(hc.children,function(ch){
+      if(ch===empty)return;
+      if(isEmpty&&!ch.classList.contains('hist-item'))ch.style.display='none';
+      else if(ch.style.display==='none'&&ch.dataset.v61Hidden)ch.style.display='';
+      if(isEmpty)ch.dataset.v61Hidden='1';});
+    var clearBtn=document.querySelector('[data-action="clear-history"]');
+    if(clearBtn)clearBtn.style.display=isEmpty?'none':'';
+    if(isEmpty)hit('history-empty-clean');
+    hc.querySelectorAll('*').forEach(function(el){
+      if(el.children.length===0&&/最快GAP|平均GAP/.test(el.textContent||''))
+        el.textContent=el.textContent.replace('最快GAP','最快等效平地配速').replace('平均GAP','平均等效平地配速');});
+  }
+  /* hardware/base plain note in settings */
+  var hwEl=document.getElementById('hwMxS');
+  if(hwEl&&!document.getElementById('v61HwNote')){
+    var grp=hwEl.closest('.rm-group')||hwEl.parentNode;
+    var n=document.createElement('div');n.id='v61HwNote';n.className='v61-note';
+    grp.appendChild(n);}
+  var bl=document.getElementById('btnLeft');
+  if(bl)bl.setAttribute('aria-label',zh()?'跑者資料':'Runner profile');
+  var rem=document.getElementById('topRemainingTime');
+  if(rem&&!zh()&&/還剩/.test(rem.textContent||''))
+    rem.textContent=rem.textContent.replace('還剩','Left');
+  var hn=document.getElementById('v61HwNote');
+  if(hn)hn.textContent=zh()
+    ?'基準最高速/坡：課表不會超過這個值。硬體最高速/坡：你的跑步機極限，填機器面板的最大值。'
+    :'Base max: the workout never goes above it. Hardware max: your treadmill limit from its panel.';
+ }catch(e){}
+}
+setInterval(uiTick,400);uiTick();
+
+/* ---- voice gate log (wrap after v57 wrapper; memory only) ---- */
+function wrapVoice(){
+ try{
+  if(typeof VoiceApp==='undefined'||VoiceApp.__v61Wrapped)return;
+  VoiceApp.__v61Wrapped=true;
+  var orig=VoiceApp.speakText.bind(VoiceApp);
+  VoiceApp.speakText=function(txt,pri,lang,cb,opts){
+    var cat=(opts&&opts.category)||'implicit';
+    var coach=null,music=null;
+    try{coach=window.__runproV56CoachEffective?__runproV56CoachEffective():null;}catch(e){}
+    try{music=window.__RUNPRO_V56__&&__RUNPRO_V56__.current?!!__RUNPRO_V56__.current().musicOn:null;}catch(e){}
+    var r=orig.apply(null,arguments);
+    var diag=null;try{diag=VoiceApp.diagSnapshot().slice(-1)[0];}catch(e){}
+    pushLog(V.gateLog,{at:Date.now(),category:cat,pri:pri,status:status(),
+      coach:coach,music:music,accepted:!!r,
+      skipReason:diag&&diag.category===cat?diag.skipReason:null});
+    return r;};
+ }catch(e){}
+}
+wrapVoice();setInterval(wrapVoice,1000);
+
+/* ---- toast truth log ---- */
+try{if(typeof NotificationManager!=='undefined'&&!NotificationManager.__v61Wrapped){
+ NotificationManager.__v61Wrapped=true;
+ var origShow=NotificationManager.show.bind(NotificationManager);
+ NotificationManager.show=function(msg,isError){
+   var claimsSaved=/已儲存|saved/i.test(String(msg||''));
+   pushLog(V.toastLog,{at:Date.now(),msg:String(msg||'').slice(0,120),
+     isError:!!isError,verified:claimsSaved?false:null,
+     truth:claimsSaved?'unverified-claim':'info'});
+   return origShow.apply(null,arguments);};
+}}catch(e){}
+
+/* ---- numpad log ---- */
+document.addEventListener('click',function(e){
+ try{
+  if(e.target.closest&&e.target.closest('#npDone')){
+    pushLog(V.numpadLog,{at:Date.now(),action:'done',
+      title:(document.getElementById('npTitle')||{}).textContent||'',
+      value:(document.getElementById('npVal')||{}).textContent||''});hit('numpad-done');}
+  if(e.target.closest&&e.target.closest('#npCancel')){
+    pushLog(V.numpadLog,{at:Date.now(),action:'cancel',
+      title:(document.getElementById('npTitle')||{}).textContent||''});hit('numpad-cancel');}
+ }catch(err){}
+},true);
+
+/* ---- settings cancel snapshot (whole-profile semantics) ---- */
+var snap=null,savedFlag=false,modalWasShow=false;
+function takeSnap(){
+ try{snap={profiles:clone(AppState.state.profiles),hw:clone(AppState.state.hw),
+   activeP:AppState.state.activeP,at:Date.now()};savedFlag=false;
+  pushLog(V.settingsLog,{at:Date.now(),action:'snapshot',
+    profileCount:Object.keys(snap.profiles||{}).length});}catch(e){snap=null;}
+}
+function restoreSnap(via){
+ if(!snap)return;
+ try{
+  var before=JSON.stringify(AppState.state.profiles[AppState.state.activeP]||{});
+  AppState.state.profiles=clone(snap.profiles);
+  AppState.state.hw=clone(snap.hw);
+  AppState.state.activeP=snap.activeP;
+  var after=JSON.stringify(AppState.state.profiles[AppState.state.activeP]||{});
+  if(window.App){
+    if(App.flushProfileData)App.flushProfileData();
+    if(App.updateI18n)App.updateI18n();
+    if(App.syncDialsToProfile)App.syncDialsToProfile();
+    if(App.recalc)App.recalc(true);
+    if(App.updateUIDataOnly)App.updateUIDataOnly();
+  }
+  pushLog(V.settingsLog,{at:Date.now(),action:'cancel-restore',via:via||'',
+    changed:before!==after});
+  hit('cancel-restore');
+ }catch(e){pushLog(V.settingsLog,{at:Date.now(),action:'cancel-restore-error',
+   error:String(e&&e.message||e).slice(0,80)});}
+ snap=null;
+}
+try{
+ var modal=document.getElementById('runnerModal');
+ if(modal)new MutationObserver(function(){
+   var show=modal.classList.contains('show');
+   if(show&&!modalWasShow)takeSnap();
+   if(!show&&modalWasShow){
+     if(snap&&!savedFlag)setTimeout(function(){restoreSnap('modal-close');},60);
+     else{snap=null;pushLog(V.settingsLog,{at:Date.now(),action:'saved-keep'});}
+   }
+   modalWasShow=show;
+ }).observe(modal,{attributes:true,attributeFilter:['class']});
+}catch(e){}
+
+/* ---- imperial no-drift + save flag + wKG/vo2 sync ---- */
+var popSnap=null;
+var FIELD_MAP=[['hwMxS','hw','maxSpd'],['hwMnS','hw','minSpd'],
+ ['rmMxS','profile','maxSpd'],['rmWeight','profile','weight'],
+ ['rmHeight','profile','height'],['rmInseam','profile','inseam'],
+ ['rmSMM','profile','smm'],['rmWarmSpd','profile','warmSpd'],
+ ['rmCoolSpd','profile','coolSpd']];
+function wrapApp(){
+ try{
+  if(!window.App||App.__v61Wrapped)return;
+  App.__v61Wrapped=true;
+  var origPop=App.populateRunnerForm.bind(App);
+  App.populateRunnerForm=function(p){
+    var r=origPop.apply(null,arguments);
+    try{
+      var disp={};FIELD_MAP.forEach(function(f){
+        var el=document.getElementById(f[0]);disp[f[0]]=el?el.value:null;});
+      popSnap={disp:disp,hw:clone(AppState.state.hw),
+        profile:clone(AppState.state.profiles[AppState.state.activeP]||{}),
+        unit:(p&&p.unit)||prof().unit,at:Date.now()};
+    }catch(e){}
+    return r;};
+  var origSave=App.saveRunnerModal.bind(App);
+  App.saveRunnerModal=function(){
+    var before={};FIELD_MAP.forEach(function(f){
+      var el=document.getElementById(f[0]);before[f[0]]=el?el.value:null;});
+    var r=origSave.apply(null,arguments);
+    try{
+      var m=document.getElementById('runnerModal');
+      if(m&&!m.classList.contains('show'))savedFlag=true;
+      var p=AppState.state.profiles[AppState.state.activeP];
+      if(p){if(p.weight!=null)p.wKG=p.weight;
+             if(p.customVO2!=null)p.vo2=p.customVO2;}
+      if(popSnap&&popSnap.unit==='imperial'&&p){
+        var restored=[];
+        FIELD_MAP.forEach(function(f){
+          if(before[f[0]]==null||before[f[0]]===''||before[f[0]]!==popSnap.disp[f[0]])return;
+          var canon=f[1]==='hw'?popSnap.hw[f[2]]:popSnap.profile[f[2]];
+          if(canon==null||!Number.isFinite(Number(canon)))return;
+          var target=f[1]==='hw'?AppState.state.hw:p;
+          if(target[f[2]]!==canon){target[f[2]]=canon;restored.push(f[0]);}
+        });
+        if(p.weight!=null)p.wKG=p.weight;
+        pushLog(V.imperialLog,{at:Date.now(),restored:restored,
+          hwMaxSpd:AppState.state.hw.maxSpd,maxSpd:p.maxSpd});
+        if(restored.length){hit('imperial-no-drift');
+          if(App.flushProfileData)App.flushProfileData();
+          if(App.recalc)App.recalc(true);}
+      }
+    }catch(e){}
+    return r;};
+  /* summary GAP from actual samples/rawSplits; chart actual minutes */
+  var origSum=App.showSummaryModal.bind(App);
+  App.showSummaryModal=function(ms,totMs,dKm,elevM,fCal,cCal,aAvg,aMax,zArray,m,penalty,fLog,rawSplits){
+    var r=origSum.apply(null,arguments);
+    try{
+      var x=App._summaryExportData||{};
+      var samples=Array.isArray(x.samples)&&x.samples.length?x.samples
+        :(typeof RunAcc!=='undefined'&&Array.isArray(RunAcc.samples)?RunAcc.samples:[]);
+      var rows=null,source=null;
+      if(samples.length){rows=samples.map(function(q){return{spd:+q.spd||0,inc:+q.inc||0};});source='samples';}
+      else if(Array.isArray(rawSplits)&&rawSplits.length){
+        rows=rawSplits.map(function(q){return{spd:+q.spd||0,inc:+q.inc||0};});source='rawSplits';}
+      else if(aAvg&&Number.isFinite(aAvg.spd)){rows=[{spd:aAvg.spd,inc:aAvg.inc||0}];source='actualAvg';}
+      if(rows&&rows.length&&typeof Utils!=='undefined'){
+        var met=prof().unit!=='imperial';
+        var gaps=rows.filter(function(q){return q.spd>0;}).map(function(q){
+          return{g:Utils.calcGAP(q.spd,q.inc),inc:q.inc};});
+        if(gaps.length){
+          var mx=gaps.reduce(function(a,b){return b.g>a.g?b:a;});
+          var mn=gaps.reduce(function(a,b){return b.g<a.g?b:a;});
+          var set=function(bind,val){var el=document.querySelector('[data-bind="'+bind+'"]');
+            if(el)el.textContent=val;};
+          set('sumMaxGAP',Utils.getPaceStr(mx.g,met)+' ('+mx.inc.toFixed(1)+'%)');
+          set('sumMinGAP',Utils.getPaceStr(mn.g,met)+' ('+mn.inc.toFixed(1)+'%)');
+          V.summarySource={source:source,rows:rows.length,
+            maxGap:mx,minGap:mn,at:Date.now()};
+          hit('summary-gap-actual');
+          /* Binder/reconcile may repaint after us; re-apply actual values */
+          [250,700].forEach(function(ms2){setTimeout(function(){
+            set('sumMaxGAP',Utils.getPaceStr(mx.g,met)+' ('+mx.inc.toFixed(1)+'%)');
+            set('sumMinGAP',Utils.getPaceStr(mn.g,met)+' ('+mn.inc.toFixed(1)+'%)');
+          },ms2);});
+        }
+      }
+      /* chart: only minutes actually run */
+      if(m&&m.length&&App.charts&&App.charts.drawSummary){
+        var mins=Math.max(1,Math.ceil((ms||0)/60000));
+        if(mins<m.length){App.charts.drawSummary(m.slice(0,mins),1,rawSplits);
+          hit('summary-chart-actual');}
+      }
+      /* zone time: seconds when under a minute */
+      if(Array.isArray(zArray)){
+        var d=(typeof i18n!=='undefined'&&(i18n[prof().lang]||i18n.zh))||{};
+        for(var i=0;i<5;i++){var el=document.getElementById('sumz'+(i+1));
+          if(el&&d.zones){var zm=Number(zArray[i])||0;
+            el.textContent=d.zones[i]+' '+(zm<1?Math.round(zm*60)+' '+(zh()?'秒':'s')
+              :Math.round(zm)+' '+(d.unit_min||'分鐘'));}}
+      }
+    }catch(e){}
+    return r;};
+  /* short-run HUD residue */
+  var origEnd=App.endWorkout.bind(App);
+  App.endWorkout=function(){
+    var wasMs=0;try{wasMs=AppState.state.accumMs||0;}catch(e){}
+    var r=origEnd.apply(null,arguments);
+    try{if(wasMs<10000){
+      ['topProgressText'].forEach(function(id){var e=document.getElementById(id);
+        if(e)e.textContent='0.00 / 0.00 '+(prof().unit==='imperial'?'mi':'km');});
+      var bar=document.getElementById('topProgressBar');if(bar)bar.style.width='0%';
+      hit('short-run-hud-clear');}}catch(e){}
+    return r;};
+ }catch(e){}
+}
+wrapApp();setInterval(wrapApp,1000);
+/* saved flag also via v56 hook (observer microtask timing belt+braces) */
+try{if(window.__runproV56SettingsSaved&&!window.__runproV56SettingsSaved.__v61){
+ var _origSaved=window.__runproV56SettingsSaved;
+ window.__runproV56SettingsSaved=function(n){savedFlag=true;return _origSaved(n);};
+ window.__runproV56SettingsSaved.__v61=true;}}catch(e){}
+
+/* ---- dial +/- feedback ---- */
+document.addEventListener('click',function(e){
+ try{
+  var btn=e.target.closest&&e.target.closest('.dial-btn-mini');
+  if(!btn||status()!=='STOPPED')return;
+  var target=btn.dataset.target;
+  setTimeout(function(){
+    try{
+      if(typeof NotificationManager==='undefined')return;
+      var p=prof();
+      if(target==='ds-time')NotificationManager.show(zh()
+        ?'總時間 '+p.tTime+' 分鐘（每次 ±'+(p.timeStep||10)+' 分，可在跑者資料改精度）'
+        :'Total time '+p.tTime+' min (±'+(p.timeStep||10)+' each tap; change step in Runner)',false);
+      else if(target==='ds-dist'){var met=p.unit!=='imperial';
+        var est=met?AppState.state.estTotKm:AppState.state.estTotKm/1.609344;
+        NotificationManager.show(zh()
+          ?'預估里程約 '+est.toFixed(1)+' '+(met?'km':'mi')+'（已微調速度往目標靠）'
+          :'Estimated distance about '+est.toFixed(1)+' '+(met?'km':'mi')+' (speed adjusted toward target)',false);}
+      hit('dial-feedback');
+    }catch(err){}
+  },950);
+ }catch(err){}
+},true);
+
+/* ---- short-press end hint + right FAB coach feedback ---- */
+var endDownAt=0;
+document.addEventListener('pointerdown',function(e){
+ if(e.target.closest&&e.target.closest('#btnAskEnd'))endDownAt=Date.now();
+},true);
+document.addEventListener('pointerup',function(e){
+ try{
+  if(e.target.closest&&e.target.closest('#btnAskEnd')&&endDownAt
+     &&Date.now()-endDownAt<600&&(status()==='RUNNING'||status()==='PAUSED')){
+    if(typeof NotificationManager!=='undefined')
+      NotificationManager.show(zh()?'長按 1.5 秒結束（跑滿 10 秒才會存紀錄）'
+        :'Hold 1.5s to end (runs under 10s are not saved)',false);
+    hit('end-short-hint');}
+  endDownAt=0;
+ }catch(err){}
+},true);
+document.addEventListener('click',function(e){
+ try{
+  if(!(e.target.closest&&(e.target.closest('#btnFabRight')||e.target.closest('#cadVoiceBtn'))))return;
+  var before=window.__runproV56CoachEffective?__runproV56CoachEffective():null;
+  setTimeout(function(){
+    try{var after=window.__runproV56CoachEffective?__runproV56CoachEffective():null;
+      if(before!==null&&after!==null&&before!==after&&typeof NotificationManager!=='undefined'){
+        NotificationManager.show(zh()?(after?'教練語音：開':'教練語音：關（介紹/警告/升降速仍會講）')
+          :(after?'Coach voice: On':'Coach voice: Off (briefing/warnings/preview still speak)'),false);
+        hit('fab-coach-feedback');}}catch(err){}
+  },400);
+ }catch(err){}
+},true);
+
+/* ---- debug export (memory assembly only; no names) ---- */
+window.__runproV61Debug=function(){
+ var out={layer:'v61',fixHits:clone(V.fixHits),repairs:clone(V.repairs),
+  gateLog:clone(V.gateLog),toastLog:clone(V.toastLog),numpadLog:clone(V.numpadLog),
+  settingsSnapshotLog:clone(V.settingsLog),imperialLog:clone(V.imperialLog),
+  summarySource:clone(V.summarySource),
+  ctxTimeline:(window.__runproCtxTimeline||[]).slice(-120),
+  queueState:null,boundaryTimeline:[],cancelDropChain:[],runAudio:null};
+ try{out.runAudio=window.__runproV56Debug?__runproV56Debug():null;}catch(e){}
+ try{
+  out.queueState={state:VoiceApp.state,queueLength:VoiceApp.q.length,
+    currentCategory:VoiceApp._cur?VoiceApp._cur.category:null,
+    queued:VoiceApp.q.map(function(j){return{category:j.category,
+      groupStarted:!!j.groupStarted,partIndex:j.partIndex};}),
+    voiceActive:window.__runproVoiceActive?__runproVoiceActive():null};
+  var diag=VoiceApp.diagSnapshot();
+  out.boundaryTimeline=diag.filter(function(d){return d.boundaryTrail&&d.boundaryTrail.length;})
+    .slice(-30).map(function(d){return{id:d.id,category:d.category,
+      trail:d.boundaryTrail,lastCharIndex:d.lastCharIndex,
+      cancelReason:d.cancelReason,state:d.state};});
+  out.cancelDropChain=diag.filter(function(d){return d.cancelReason||d.skipReason;})
+    .slice(-60).map(function(d){return{id:d.id,category:d.category,state:d.state,
+      cancelReason:d.cancelReason,skipReason:d.skipReason,
+      cancelReasons:d.cancelReasons||[],protectedDropCount:d.protectedDropCount||0};});
+ }catch(e){}
+ return out;
+};
+hit('layer-loaded');
+})();
+</script>
+
 </body>
 </html>
