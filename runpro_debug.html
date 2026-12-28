@@ -1993,7 +1993,7 @@ const i18n = {
         lbl_inc_step: "坡度微調精度 (%)", lbl_time_step: "總時間校準精度（分鐘）", lbl_intent: "整體微調:",
         lang_zh: "中文", lang_en: "EN",
         
-        opt_voice_on: "語音 ON", opt_voice_off: "語音 OFF", mq_lang: "語言：中文", mq_voice_on: "語音播報：開啟", mq_voice_off: "語音播報：關閉", mq_cad_auto: "步頻：自動（{n} 步/分）", mq_cad_off: "步頻微調 {s}（{n} 步/分）", mq_restored: "節奏已恢復",
+        opt_voice_on: "語音 ON", opt_voice_off: "語音 OFF", mq_lang: "語言：中文", mq_voice_on: "語音播報：開啟", mq_voice_off: "語音播報：關閉", mq_cad_auto: "步頻：自動（{n} 步/分）", mq_cad_off: "步頻微調 {s}（{n} 步/分）", mq_restored: "節奏已恢復", mq_beat_force: "正在強制恢復節奏", mq_beat_force_pending: "講完就恢復節奏", mq_beat_off: "節奏音關閉",
         opt_met: "公制", opt_imp: "英制", opt_m: "男", opt_f: "女",
         hist_title: "戰術紀錄", hist_empty: "尚無訓練紀錄", hist_clear: "確認清空所有歷史紀錄？此操作無法復原。",
         zones: ["Z1 恢復", "Z2 燃脂", "Z3 節奏", "Z4 乳酸", "Z5 無氧"], unit_min: "分",
@@ -2063,7 +2063,7 @@ const i18n = {
         lbl_inc_step: "Incline Precision (%)", lbl_time_step: "Time precision (min)", lbl_intent: "Overall adjustment:",
         lang_zh: "中文", lang_en: "EN",
         
-        opt_voice_on: "Voice ON", opt_voice_off: "Voice OFF", mq_lang: "Language: English", mq_voice_on: "Voice guidance: On", mq_voice_off: "Voice guidance: Off", mq_cad_auto: "Cadence: Auto ({n} spm)", mq_cad_off: "Cadence adjustment {s} ({n} spm)", mq_restored: "Cadence restored",
+        opt_voice_on: "Voice ON", opt_voice_off: "Voice OFF", mq_lang: "Language: English", mq_voice_on: "Voice guidance: On", mq_voice_off: "Voice guidance: Off", mq_cad_auto: "Cadence: Auto ({n} spm)", mq_cad_off: "Cadence adjustment {s} ({n} spm)", mq_restored: "Cadence restored", mq_beat_force: "Force-restoring the beat", mq_beat_force_pending: "Beat resumes after speech", mq_beat_off: "Beat sound off",
         opt_met: "Metric", opt_imp: "Imperial", opt_m: "M", opt_f: "F",
         hist_title: "Tactical Log", hist_empty: "No workout history yet.", hist_clear: "Clear all history? This cannot be undone.",
         zones: ["Z1 Rec", "Z2 Fat", "Z3 Tempo", "Z4 Lac", "Z5 Anaer"], unit_min: "min",
@@ -6470,6 +6470,7 @@ class AppController {
                     if(!hD.fCal) hD.fCal = hD.cal * 0.5 || 0;
                     this.viewingProfile = AppState.state.profiles[hD.runnerName];
                     this.summaryFromHistory = true;
+                    window.__runproV65HistSnapshot = hD.energySnapshot || null; /* v65 */
                     this.showSummaryModal(hD.ms, hD.totMs || (hD.matrix ? hD.matrix.length*60000 : 0), hD.distKm, hD.elevM || 0, hD.fCal, hD.cCal, hD.actualAvg, hD.actualMax, hD.z || [0,0,0,0,0], hD.matrix, hD.pausePenalty, hD.fuelLog, hD.rawSplits);
                 }).catch(()=>{});
             }
@@ -6550,23 +6551,35 @@ class AppController {
         document.getElementById('cadenceTrace').addEventListener('click',()=>{let p=AppState.state.profiles[AppState.state.activeP];if(this.getFabState(p)!==2)return;this.setFabState(p,3);window.__runproV56SyncBeat&&__runproV56SyncBeat(false,'trace');this.saveData();this.setFabMode('NORMAL');});
         const setupFab = (id, side) => {
             let btn = document.getElementById(id); if(!btn) return;
-            let timer = null; let isLongPress = false; let pDown = false; let restoreLatch = 0; /* v16: 2=restore needed, 1=grace reaffirm, 0=healthy cycle */
+            let timer = null; let isLongPress = false; let pDown = false; let restoreLatch = 0; let v64Handled = false; /* v64 right-circle force */ /* v16: 2=restore needed, 1=grace reaffirm, 0=healthy cycle */
             btn.addEventListener('pointerdown', e => {
                 if(AppState.state.runStatus === 'STOPPED' || AppState.state.isDraggingFuel) return;
                 e.preventDefault(); e.stopPropagation();
                 restoreLatch = (typeof window !== 'undefined' && window.__runproV16Latch) ? window.__runproV16Latch(id, e.pointerId) : 0; /* v16 snapshot taken at window capture, before forceRestore mutated gait to 4 */
-                AudioApp.hardReset();
+                v64Handled = false;
+                if (side === 'right' && AppState.state.runStatus === 'RUNNING' && window.__runproV64RightCircle) {
+                    /* v64: right circle = force on/off, decided and executed
+                       synchronously in this gesture (or queued behind speech) */
+                    let _r = __runproV64RightCircle('fab-right');
+                    if (_r && _r.ok) { v64Handled = true; restoreLatch = 0;
+                        let _p = AppState.state.profiles[AppState.state.activeP];
+                        let _d = i18n[_p.lang] || i18n['zh'];
+                        NotificationManager.show(_r.pending ? _d.mq_beat_force_pending : (_r.decision === 'force-off' ? _d.mq_beat_off : _d.mq_beat_force), false);
+                    }
+                }
+                if (!v64Handled) AudioApp.hardReset();
                 pDown = true; isLongPress = false; btn.style.transform = 'translateY(-50%) scale(0.9)';
                 timer = setTimeout(() => {
                     isLongPress = true; if(navigator.vibrate) navigator.vibrate(50); btn.style.transform = '';
                     let p = AppState.state.profiles[AppState.state.activeP];
                     if (AppState.state.fabMode === 'VOICE_SELECT') { }
                     else if (side === 'left') { this.setFabState(p, 4); window.__runproV56SyncBeat&&__runproV56SyncBeat(true,'fab-long'); this.saveData(); this.setFabMode('NORMAL'); AudioApp.armSync('left'); }
-                    else if (side === 'right') { let curState = this.getFabState(p); if (curState <= 2) { this.setFabMode('VOICE_SELECT'); } else { AudioApp.armSync('right'); } }
+                    else if (side === 'right') { let curState = this.getFabState(p); if (curState <= 2) { this.setFabMode('VOICE_SELECT'); } else if (!v64Handled) { if (window.__runproV64ForceBeat) __runproV64ForceBeat(true, 'fab-right-long'); else AudioApp.armSync('right'); } } /* v64 long-press force on */
                 }, 500);
             });
             const cancelFab = e => {
                 if(!pDown) return; pDown = false; clearTimeout(timer); btn.style.transform = '';
+                if (v64Handled) { v64Handled = false; restoreLatch = 0; return; } /* v64 release must not toggle */
                 if(AppState.state.runStatus === 'STOPPED') { restoreLatch = 0; return; }
                 if(restoreLatch && !isLongPress) { /* v16: this tap restored the beat on pointerdown; releasing must not cycle gait 4->1/3 and tear it down (one dong + both-flash bug) */
                     let _l = restoreLatch; restoreLatch = 0;
@@ -8107,7 +8120,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
             let validLogs = AppState.state.fuelLog.filter(x => !x.aborted);
             let finalRawSplits = JSON.parse(JSON.stringify(RunAcc.rawSplits || []));
 
-            let histObj = { runnerName: AppState.state.activeP, date: (RunAcc.samples.length&&+RunAcc.samples[0].ts?+RunAcc.samples[0].ts:Date.now()-ms), startUtc: (RunAcc.samples.length&&+RunAcc.samples[0].ts?+RunAcc.samples[0].ts:Date.now()-ms), endUtc: Date.now(), ms,  totMs: isolatedMatrix.length * 60000, distKm: dKm, elevM: dElev, fCal, cCal, avgSpdKm, z: isolatedZ, matrix: isolatedMatrix, actualAvg: { spd: avS, inc: avI, hr: avH, lac: avL }, actualMax: { spd: RunAcc.mxS, inc: RunAcc.mxI, hr: RunAcc.mxH, lac: RunAcc.mxL }, pausePenalty:RunAcc.pausePenalty,fuelLog:validLogs,rawSplits:finalRawSplits,samples:JSON.parse(JSON.stringify(RunAcc.samples||[])),cadence:{avg:RunAcc.cadenceSeconds>0?RunAcc.sumCadence/RunAcc.cadenceSeconds:0,steps:RunAcc.totalSteps,offsetPct:p.cadenceOffsetPct||0} };
+            let histObj = { runnerName: AppState.state.activeP, date: (RunAcc.samples.length&&+RunAcc.samples[0].ts?+RunAcc.samples[0].ts:Date.now()-ms), startUtc: (RunAcc.samples.length&&+RunAcc.samples[0].ts?+RunAcc.samples[0].ts:Date.now()-ms), endUtc: Date.now(), ms,  totMs: isolatedMatrix.length * 60000, distKm: dKm, elevM: dElev, fCal, cCal, avgSpdKm, z: isolatedZ, matrix: isolatedMatrix, actualAvg: { spd: avS, inc: avI, hr: avH, lac: avL }, actualMax: { spd: RunAcc.mxS, inc: RunAcc.mxI, hr: RunAcc.mxH, lac: RunAcc.mxL }, pausePenalty:RunAcc.pausePenalty,fuelLog:validLogs,rawSplits:finalRawSplits,samples:JSON.parse(JSON.stringify(RunAcc.samples||[])),energySnapshot:(window.__runproV65SnapshotForHist?window.__runproV65SnapshotForHist(avH):null),cadence:{avg:RunAcc.cadenceSeconds>0?RunAcc.sumCadence/RunAcc.cadenceSeconds:0,steps:RunAcc.totalSteps,offsetPct:p.cadenceOffsetPct||0} };
             if (!window.__runproSavedHistKey || window.__runproSavedHistKey !== (histObj.runnerName+'|'+histObj.date+'|'+histObj.ms)) { window.__runproSavedHistKey = histObj.runnerName+'|'+histObj.date+'|'+histObj.ms;
                 /* v17 W1: tracked save state machine (await+verify+retry+UI);
                    LiveState backup is cleared only after verified save. */
@@ -13420,10 +13433,12 @@ function needRecovery(){
  /* v34: ctx running but gain left low/zero is still silence */
  if(beatWanted()&&A.masterGain&&!A.isMuted&&A.masterGain.gain.value<0.5)return true;
  if(beatWanted()&&A.duckGain&&A.duckGain.gain.value<0.5)return true;
+ if(beatWanted()&&window.__runproV64CtxFrozen&&__runproV64CtxFrozen())return true; /* v64 running-but-frozen */
+ if(beatWanted()&&window.__runproV64BeatStalled&&__runproV64BeatStalled())return true; /* v64 inaudible: nothing scheduled */
  return false;
 }
 function attemptRecovery(reason,gesture){
- if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ev('recover.deferred_voice',reason);try{window.__runproCtxLog&&__runproCtxLog('attemptRecovery-deferred-voice',{reason:reason||'',gesture:!!gesture});}catch(e){}return Promise.resolve(false);} /* v58 */
+ if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ev('recover.deferred_voice',reason);try{window.__runproV64NotePendingRecovery&&__runproV64NotePendingRecovery(reason);}catch(e){}try{window.__runproCtxLog&&__runproCtxLog('attemptRecovery-deferred-voice',{reason:reason||'',gesture:!!gesture});}catch(e){}return Promise.resolve(false);} /* v58+v64 pending */
  counters.recoveryAttempts++;
  assertSession();
  var p=profile();
@@ -13454,10 +13469,11 @@ function attemptRecovery(reason,gesture){
   setTimeout(function(){
    if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ev('recover.delayed_deferred_voice',reason);try{window.__runproCtxLog&&__runproCtxLog('attemptRecovery-delayed-deferred-voice',{reason:reason||''});}catch(e){}resolve(false);return;} /* v58 recheck before recreate */
    var ok=!beatWanted()||(ctxHealthy()&&A.ctx.currentTime>t0+0.001&&A.isPlaying&&!A.isBeatMuted);
-   if(!ok&&A.ctx&&(A.ctx.state==='interrupted'||A.ctx.state==='closed')&&attempt>=2){
-    /* iOS interrupted context that will not resume: recreate beat ctx.
-       Grid is untouched, so phase/side continuity survives. */
-    try{var old=A.ctx;A.unlock();if(old&&old!==A.ctx&&old.close)old.close().catch(function(){});counters.ctxRecreated++;if(A.ctx&&A.ctx.state!=='running'){var rp=A.ctx.resume();if(rp&&rp.catch)rp.catch(function(){});}}catch(e){}
+   if(!ok&&A.ctx&&(A.ctx.state!=='running'||(window.__runproV64CtxFrozen&&__runproV64CtxFrozen()))){
+    /* v64: interrupted/suspended/frozen ctx that will not resume is
+       recreated on the FIRST failed verify (was attempt>=2, and
+       suspended/frozen never recreated). Grid untouched: phase survives. */
+    try{if(window.__runproV64RecreateCtx)__runproV64RecreateCtx([]);else{var old=A.ctx;A.unlock();if(old&&old!==A.ctx&&old.close)old.close().catch(function(){});counters.ctxRecreated++;}}catch(e){}
     setTimeout(function(){resolve(!beatWanted()||ctxHealthy());},180);
     return;
    }
@@ -13481,9 +13497,9 @@ function runRecovery(reason,gesture){
  if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ /* v58: no gesture exception */ try{window.__runproCtxLog&&__runproCtxLog('runRecovery-deferred-voice',{reason:reason||'',gesture:!!gesture});}catch(e){}
   /* During voice: at most one early attempt (handled in onVoiceStart);
      do not fight speech for the audio session. Voice end re-runs this. */
-  ev('recover.deferred_voice',reason);return Promise.resolve(false);
+  ev('recover.deferred_voice',reason);try{window.__runproV64NotePendingRecovery&&__runproV64NotePendingRecovery(reason);}catch(e){}return Promise.resolve(false); /* v64 pending */
  }
- if(!needRecovery()&&!flashStale()&&state==='OK'&&!/status-running|visible|pageshow/.test(reason||'')){ /* v46: real return/resume still re-asserts gait (P8) */
+ if(!needRecovery()&&!flashStale()&&state==='OK'&&!(window.__runproV64Unverified&&__runproV64Unverified())&&!/status-running|visible|pageshow/.test(reason||'')){ /* v46+v64 unverified return */
   /* v46 quiet: healthy = zero recovery work, zero counter inflation.
      Device v45: 65 recoveries/70 musicRecoveries in 235s, mostly
      no-op churn that still re-asserted gait, restarted the scheduler
@@ -13511,7 +13527,7 @@ function forceRestore(source){
  if(status()!=='RUNNING')return {ok:false,reason:'not-running'};
  /* v46: healthy tap = no recovery storm (restore-first only when
     something is actually down; gait cycling is the UI layer's job) */
- if(state==='OK'&&!needRecovery()&&!flashStale()){
+ if(state==='OK'&&!needRecovery()&&!flashStale()&&!(window.__runproV64Unverified&&__runproV64Unverified())){
   counters.suppressedRecoveries++;return {ok:true,reason:'healthy-suppressed'};}
  counters.gestureResumes++;
  attempt=0;
@@ -13538,6 +13554,7 @@ function onVoiceStart(){
 function onVoiceEnd(){
  if(!speaking)return;
  speaking=false;counters.voiceEnds++;ev('voice.end','');
+ try{if(window.__runproV64VoiceEnd&&__runproV64VoiceEnd())return;}catch(e){} /* v64 pending force/recovery owns this end */
  /* v46: a voice cut/end must NOT trigger beat recovery or music
     play() churn when everything is healthy -- that churn re-anchored
     the beat and fought the stream after every truncated sentence.
@@ -13549,6 +13566,207 @@ function onVoiceEnd(){
   if(ms&&ms.playIntent&&ms.paused)recoverMusic('voice-end');
  },900);
 }
+
+/* ---- v64 right-circle force on/off ----
+   Liu device: after app switches the beat would not come back and
+   tapping the right circle had no force. Root causes: gait-4 tap
+   toggled OFF even when the beat was dead-but-apparently-healthy
+   (ctx 'running' with frozen currentTime, flash grid still running);
+   3->4 only re-anchored the grid without resume/recreate; every
+   recovery deferred by the v57/v58 voice gate was dropped, never
+   queued. Manual tap is now highest priority: force ON (sync resume
+   or recreate in the gesture, verify currentTime advances) unless
+   verified healthy, in which case tap is OFF as before. During
+   speech: zero ctx resume/recreate and zero speech cancel -- the
+   force is queued and executed the moment the sentence ends. */
+var v64Log=[],v64Hits={forceOn:0,forceOff:0,deferredVoice:0,executedAfterVoice:0,
+ recreated:0,resumed:0,verified:0,verifyFailed:0,coalesced:0,pendingCancelled:0,
+ pendingRecovery:0,returnVerified:0};
+var v64PendingForce=null,v64PendingRecovery=null,v64InFlight=false;
+var v64Unverified=false,v64ReturnSnap=null,v64VisibleSince=Date.now();
+var v64CtxSample={t:null,advanceAt:Date.now()},v64BeatSample={n:0,changeAt:Date.now()};
+function v64VoiceActive(){try{return speaking||!!(window.__runproVoiceActive&&__runproVoiceActive());}catch(e){return speaking;}}
+function v64Snap(){var p=profile();return{gait:(window.App&&App.getFabState)?App.getFabState(p):Number(p.gaitUiState),
+ beatOn:!!p.beatOn,stepOn:!!p.stepOn,ctxState:A.ctx?A.ctx.state:null,
+ ctxTime:A.ctx?+A.ctx.currentTime.toFixed(3):null,isPlaying:!!A.isPlaying,
+ isBeatMuted:!!A.isBeatMuted,voiceActive:v64VoiceActive(),state:state,
+ gridActive:!!grid.active,beatsScheduled:counters.beatsScheduled,unverified:v64Unverified};}
+function v64Push(e){v64Log.push(e);if(v64Log.length>80)v64Log.splice(0,v64Log.length-80);return e;}
+function v64Sample(){
+ var now=Date.now();
+ if(A.ctx&&A.ctx.state==='running'){
+  if(v64CtxSample.t===null||Math.abs(A.ctx.currentTime-v64CtxSample.t)>0.001){
+   v64CtxSample.t=A.ctx.currentTime;v64CtxSample.advanceAt=now;}}
+ else{v64CtxSample.t=A.ctx?A.ctx.currentTime:null;v64CtxSample.advanceAt=now;}
+ if(counters.beatsScheduled!==v64BeatSample.n){
+  v64BeatSample.n=counters.beatsScheduled;v64BeatSample.changeAt=now;}
+ if(v64Unverified&&v64ReturnSnap&&A.ctx&&A.ctx.state==='running'&&
+    (counters.beatsScheduled>v64ReturnSnap.beats||
+     (v64ReturnSnap.ctxTime!=null&&A.ctx.currentTime>v64ReturnSnap.ctxTime+0.5))){ /* v64 ctx advancing is evidence even during voice yield */
+  v64Unverified=false;v64ReturnSnap=null;v64Hits.returnVerified++;
+  ev('v64.return_verified','ctx advancing + beats scheduling');}
+}
+window.__runproV64CtxFrozen=function(){
+ if(document.hidden||status()!=='RUNNING'||!A.ctx||A.ctx.state!=='running')return false;
+ v64Sample();
+ return Date.now()-v64VisibleSince>1600&&Date.now()-v64CtxSample.advanceAt>1500;};
+window.__runproV64BeatStalled=function(){
+ if(document.hidden||status()!=='RUNNING'||v64VoiceActive()||beatYield)return false;
+ v64Sample();
+ return Date.now()-v64VisibleSince>1600&&
+  Date.now()-v64BeatSample.changeAt>Math.max(2500,3*beatMs());};
+window.__runproV64Unverified=function(){v64Sample();return v64Unverified;};
+window.__runproV64NotePendingRecovery=function(reason){
+ v64PendingRecovery=reason||'recovery';v64Hits.pendingRecovery++;};
+function v64RecreateCtx(steps){
+ var old=A.ctx;
+ try{cancelFutureNotes(performance.now());}catch(e){}
+ A.ctx=null;A.masterGain=null;A.duckGain=null;A.isUnlocked=false;
+ try{clearTimeout(A.pollTimer);}catch(e){}A.pollTimer=null;
+ var ok=false;try{ok=!!A.unlock();}catch(e){}
+ if(old&&old!==A.ctx&&old.close){try{var cp=old.close();if(cp&&cp.catch)cp.catch(function(){});}catch(e){}}
+ counters.ctxRecreated++;v64Hits.recreated++;
+ steps.push('recreate:'+(ok&&A.ctx?A.ctx.state:'fail'));
+ v64CtxSample={t:A.ctx?A.ctx.currentTime:null,advanceAt:Date.now()};
+ return !!(ok&&A.ctx);}
+window.__runproV64RecreateCtx=v64RecreateCtx;
+function v64SetGait4(source){
+ var p=profile();
+ try{window.__runproV16IntentionalAt=0;}catch(e){}
+ try{if(window.App&&App.setFabState){App.setFabState(p,4);
+  if(window.__runproV56SyncBeat)__runproV56SyncBeat(true,source||'fab-right-force');
+  if(App.saveData)App.saveData();if(App.setFabMode)App.setFabMode('NORMAL');}}catch(e){}
+ try{window.__runproBeatIntent=true;}catch(e){}
+ A.isBeatMuted=false;}
+function v64ExecuteForceOn(entry,source){
+ var steps=entry.steps;
+ v64SetGait4(source);steps.push('gait4');
+ try{cancelFutureNotes(performance.now());}catch(e){}
+ var recreated=false;
+ if(!A.ctx||A.ctx.state==='interrupted'||A.ctx.state==='closed'){
+  recreated=v64RecreateCtx(steps);}
+ else if(A.ctx.state!=='running'){
+  steps.push('resume:'+A.ctx.state);v64Hits.resumed++;
+  try{var rp=A.ctx.resume();if(rp&&rp.catch)rp.catch(function(){});}catch(e){steps.push('resume-throw');}}
+ else if(window.__runproV64CtxFrozen()){
+  steps.push('frozen-running');recreated=v64RecreateCtx(steps);}
+ else steps.push('ctx-running');
+ anchorGrid(nextSide(),90,grid.bpm||A.bpm||120);steps.push('anchor');
+ A.isPlaying=true;A.isArmed=true;A.gunFired=true;
+ if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}
+ ensureScheduler();steps.push('scheduler');
+ state='RECOVERING';
+ var t0=A.ctx?A.ctx.currentTime:0,beats0=counters.beatsScheduled;
+ setTimeout(function(){
+  var ok=!!(A.ctx&&A.ctx.state==='running'&&A.ctx.currentTime>t0+0.001&&A.isPlaying&&!A.isBeatMuted);
+  entry.verify={ok:ok,ctxState:A.ctx?A.ctx.state:null,
+   ctxAdvanced:!!(A.ctx&&A.ctx.currentTime>t0+0.001),
+   beatsScheduled:counters.beatsScheduled-beats0,recreated:recreated};
+  if(ok){state='OK';attempt=0;v64Unverified=false;v64ReturnSnap=null;
+   v64Hits.verified++;entry.decision='force-on-verified';}
+  else if(!recreated&&!v64VoiceActive()&&status()==='RUNNING'){
+   /* resume did not take: escalate to recreate once, verify again */
+   steps.push('verify-failed-escalate');v64RecreateCtx(steps);
+   anchorGrid(nextSide(),90,grid.bpm||A.bpm||120);
+   A.isPlaying=true;A.isArmed=true;A.gunFired=true;
+   if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}ensureScheduler();
+   var t1=A.ctx?A.ctx.currentTime:0;
+   setTimeout(function(){
+    var ok2=!!(A.ctx&&A.ctx.state==='running'&&A.ctx.currentTime>t1+0.001&&A.isPlaying);
+    entry.verify={ok:ok2,escalated:true,ctxState:A.ctx?A.ctx.state:null,
+     ctxAdvanced:!!(A.ctx&&A.ctx.currentTime>t1+0.001)};
+    if(ok2){state='OK';attempt=0;v64Unverified=false;v64ReturnSnap=null;
+     v64Hits.verified++;entry.decision='force-on-verified-after-recreate';}
+    else{state='NEEDS_GESTURE';v64Hits.verifyFailed++;
+     entry.decision='force-on-verify-failed';attempt=1;
+     scheduleNextRecovery('v64-force-verify');}
+    entry.after=v64Snap();v64InFlight=false;
+   },350);
+   return;}
+  else{state='NEEDS_GESTURE';v64Hits.verifyFailed++;
+   entry.decision='force-on-verify-failed';attempt=1;
+   scheduleNextRecovery('v64-force-verify');}
+  entry.after=v64Snap();v64InFlight=false;
+ },300);
+}
+function v64ForceOn(source){
+ var entry=v64Push({at:Date.now(),source:source||'',action:'force-on',
+  before:v64Snap(),decision:'',steps:[],verify:null,after:null});
+ v64Hits.forceOn++;
+ if(v64InFlight){v64Hits.coalesced++;entry.decision='coalesced-in-flight';
+  entry.after=v64Snap();return{ok:true,coalesced:true,decision:entry.decision};}
+ if(v64VoiceActive()){
+  /* never resume/recreate ctx under a live utterance, never cancel
+     speech: queue the force, execute at sentence end (poll backstop) */
+  v64SetGait4(source);entry.steps.push('gait4','deferred-voice');
+  v64PendingForce={at:Date.now(),source:source||''};
+  v64Hits.deferredVoice++;entry.decision='deferred-voice-pending';
+  entry.after=v64Snap();
+  return{ok:true,pending:true,decision:entry.decision};}
+ v64InFlight=true;
+ v64ExecuteForceOn(entry,source);
+ return{ok:true,pending:false,decision:'force-on-executing'};}
+function v64ForceOff(source){
+ var entry=v64Push({at:Date.now(),source:source||'',action:'force-off',
+  before:v64Snap(),decision:'force-off',steps:[],verify:null,after:null});
+ v64Hits.forceOff++;
+ if(v64PendingForce){v64PendingForce=null;v64Hits.pendingCancelled++;
+  entry.steps.push('pending-force-cancelled');}
+ var p=profile();
+ try{window.__runproV16IntentionalAt=Date.now();}catch(e){}
+ try{if(window.App&&App.setFabState){App.setFabState(p,3);
+  if(window.__runproV56SyncBeat)__runproV56SyncBeat(false,source||'fab-right-off');
+  if(App.saveData)App.saveData();if(App.setFabMode)App.setFabMode('NORMAL');}}catch(e){}
+ try{cancelFutureNotes(performance.now());}catch(e){}
+ entry.steps.push('gait3','cancel-scheduled');
+ entry.after=v64Snap();
+ return{ok:true,pending:false,decision:'force-off'};}
+window.__runproV64ForceBeat=function(on,source){
+ if(status()!=='RUNNING')return{ok:false,reason:'not-running'};
+ return on?v64ForceOn(source):v64ForceOff(source);};
+window.__runproV64RightCircle=function(source){
+ if(status()!=='RUNNING')return{ok:false,reason:'not-running'};
+ var p=profile(),gait=(window.App&&App.getFabState)?App.getFabState(p):Number(p.gaitUiState);
+ if(gait<=2)return{ok:false,reason:'coach-state'};
+ if(gait===3)return v64ForceOn(source||'fab-right');
+ var healthy=!needRecovery()&&!flashStale()&&ctxHealthy()&&state==='OK'&&
+  !v64PendingForce&&!(window.__runproV64Unverified&&__runproV64Unverified());
+ return healthy?v64ForceOff(source||'fab-right'):v64ForceOn(source||'fab-right');};
+window.__runproV64VoiceEnd=function(){
+ if(v64PendingForce&&status()==='RUNNING'){
+  var src=v64PendingForce.source;v64PendingForce=null;
+  v64Hits.executedAfterVoice++;
+  v64ForceOn('voice-end:'+src);return true;}
+ if(v64PendingRecovery&&status()==='RUNNING'){
+  var r=v64PendingRecovery;v64PendingRecovery=null;
+  attempt=0;runRecovery(r,false);return true;}
+ return false;};
+document.addEventListener('visibilitychange',function(){
+ if(document.hidden){v64Unverified=false;v64ReturnSnap=null;}
+ else{v64VisibleSince=Date.now();
+  v64CtxSample={t:A.ctx?A.ctx.currentTime:null,advanceAt:Date.now()};
+  v64BeatSample={n:counters.beatsScheduled,changeAt:Date.now()};
+  if(status()==='RUNNING'&&profile().beatOn){
+   v64Unverified=true;
+   v64ReturnSnap={at:Date.now(),beats:counters.beatsScheduled,ctxTime:A.ctx?A.ctx.currentTime:null};}}});
+setInterval(function(){
+ try{v64Sample();
+  if(v64PendingForce){
+   if(status()!=='RUNNING'){v64PendingForce=null;v64Hits.pendingCancelled++;}
+   else if(Date.now()-v64PendingForce.at>30000){
+    v64Push({at:Date.now(),source:v64PendingForce.source,action:'force-on',
+     before:v64Snap(),decision:'pending-expired',steps:[],verify:null,after:v64Snap()});
+    v64PendingForce=null;}
+   else if(!v64VoiceActive()){
+    var src=v64PendingForce.source;v64PendingForce=null;
+    v64Hits.executedAfterVoice++;v64ForceOn('voice-end-poll:'+src);}}
+ }catch(e){}},250);
+window.__runproV64Debug=function(){return{
+ forceLog:v64Log.slice(),pendingForce:v64PendingForce,
+ pendingRecovery:v64PendingRecovery,unverified:v64Unverified,
+ ctxFrozen:window.__runproV64CtxFrozen(),beatStalled:window.__runproV64BeatStalled(),
+ fixHits:Object.assign({},v64Hits)};};
+
 /* ---- take over AudioApp surface ---- */
 var origStart=A.start.bind(A),origStop=A.stop.bind(A);
 A.setDuck=function(){ /* invariant: beat is never ducked */
@@ -13608,7 +13826,7 @@ window.__runproV6RequestAutoRestore=function(r){return requestRecovery(r||'v6');
 window.__runproV6ForceRestore=function(s){return forceRestore(s||'v6');};
 window.__runproResumeBeatFromGesture=function(s){
  if(status()!=='RUNNING')return {ok:false,reason:'not-running'};
- if(state==='OK'&&!needRecovery()&&!flashStale()){counters.suppressedRecoveries++;return {ok:true,reason:'healthy-suppressed'};} /* v46 */
+ if(state==='OK'&&!needRecovery()&&!flashStale()&&!(window.__runproV64Unverified&&__runproV64Unverified())){counters.suppressedRecoveries++;return {ok:true,reason:'healthy-suppressed'};} /* v46+v64 */
  counters.gestureResumes++;
  attempt=0;runRecovery('gesture:'+(s||'tap'),true);return {ok:true,reason:'authority'};};
 if(window.RunProV6&&window.RunProV6.stepAdvance){
@@ -14823,7 +15041,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v63',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v65',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -14834,6 +15052,8 @@ window.__RUNPRO_V38__={VERSION:'38.0',
     try { payload.v61 = window.__runproV61Debug ? __runproV61Debug() : null; } catch (e) { payload.v61 = null; } /* v61 debug expansion */
     try { payload.v62 = window.__runproV62Debug ? __runproV62Debug() : null; } catch (e) { payload.v62 = null; } /* v62 debug expansion */
     try { payload.v63 = window.__runproV63Debug ? __runproV63Debug() : null; } catch (e) { payload.v63 = null; } /* v63 interrupt replay */
+    try { payload.v64 = window.__runproV64Debug ? __runproV64Debug() : null; } catch (e) { payload.v64 = null; } /* v64 force beat chain */
+    try { payload.v65 = window.__runproV65Debug ? __runproV65Debug() : null; } catch (e) { payload.v65 = null; } /* v65 energy panel */
     payload.beatYieldLog = (window.__runproBeatYieldLog || []).slice();
     if (final) {
       try {
@@ -16733,6 +16953,505 @@ window.__runproV63Debug=function(){
  }catch(e){}
  return out;
 };
+})();
+</script>
+
+
+<style id="runpro-v65-style">
+/* v65 energy panel: scoped, true-proportion bars, outside legends */
+.v65-wrap{width:100%;min-width:0;box-sizing:border-box;margin-top:8px}
+.v65-wrap *{box-sizing:border-box}
+.v65-toggle{width:100%;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:#16181d;border:1px solid #2a2d33;border-radius:10px;color:var(--text-main,#fff);font-size:.92rem;font-weight:700;line-height:1.35;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.v65-toggle:focus-visible,.v65-collapse:focus-visible{outline:2px solid var(--neon-blue,#0A84FF);outline-offset:2px}
+.v65-chev{flex:0 0 auto;width:20px;height:20px;transition:transform .2s ease}
+.v65-toggle[aria-expanded="true"] .v65-chev{transform:rotate(180deg)}
+.v65-panel{width:100%;min-width:0;padding:14px 2px 6px;color:var(--text-main,#fff);overflow-wrap:anywhere}
+.v65-panel[hidden]{display:none!important}
+.v65-h{font-size:1rem;font-weight:800;line-height:1.4;margin:14px 0 6px}
+.v65-h:first-child{margin-top:0}
+.v65-note{font-size:.82rem;line-height:1.5;color:var(--gray-light,#D1D1D6);margin:4px 0}
+.v65-note.dim{color:var(--gray,#A8A8AD)}
+.v65-bar{display:flex;width:100%;height:34px;border-radius:8px;overflow:hidden;background:#1c1c1e;margin:8px 0 6px}
+.v65-seg{flex-basis:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;white-space:nowrap;font-size:14px;font-weight:800;font-variant-numeric:tabular-nums}
+.v65-seg span{padding:0 2px}
+.v65-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:2px 0 8px}
+.v65-leg{display:inline-flex;align-items:baseline;gap:6px;font-size:.86rem;line-height:1.45;min-width:0}
+.v65-dot{flex:0 0 auto;width:10px;height:10px;border-radius:50%;align-self:center}
+.v65-leg b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.v65-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;padding:7px 0;border-top:1px solid #23252b;font-size:.9rem;line-height:1.45}
+.v65-row .v65-name{flex:1 1 110px;min-width:0;font-weight:700}
+.v65-row .v65-num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.v65-equiv{flex:1 1 100%;font-size:.82rem;color:var(--gray-light,#D1D1D6);line-height:1.5}
+.v65-capsule{border-radius:16px;padding:11px 14px;margin:8px 0;font-size:.92rem;font-weight:700;line-height:1.5}
+.v65-capsule.half{background:#14251a;border:1px solid #245c38}
+.v65-capsule.all{background:#12233a;border:1px solid #1f4a73}
+.v65-collapse{width:100%;min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;margin-top:14px;padding:10px 12px;background:#16181d;border:1px solid #2a2d33;border-radius:10px;color:var(--text-main,#fff);font-size:.92rem;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent}
+@media (prefers-reduced-motion:reduce){.v65-chev{transition:none}}
+</style>
+<script id="runpro-v65-energy-panel">
+/* v65 energy panel (pre/post breakdown). Pure calc + render layer.
+   Same-source inputs only: pre = simulatePhysics(snapshot);
+   post = actual showSummaryModal args. Visual only. */
+(function(){'use strict';
+var MI=1.609344;
+var fixHits={};var lastCalc=null;
+function hit(k){fixHits[k]=(fixHits[k]||0)+1;}
+function num(v){var n=Number(v);return Number.isFinite(n)?n:0;}
+function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
+function r1(v){return Math.round(v*10)/10;}
+function r2(v){return Math.round(v*100)/100;}
+
+/* ---------- pure calc (SPEC v65 numeric contract) ---------- */
+function calc(input){
+ input=input||{};
+ var mode=input.mode==='post'?'post':'pre';
+ var fCal=Math.max(0,num(input.fCal)),cCal=Math.max(0,num(input.cCal));
+ var distKm=Math.max(0,num(input.distKm)),minutes=Math.max(0,num(input.minutes));
+ var avgHr=Math.max(0,num(input.avgHr)),maxHr=Math.max(0,num(input.maxHr));
+ var weightKg=num(input.weightKg);weightKg=weightKg>0?clamp(weightKg,30,200):70;
+ var intake=Math.max(0,num(input.intakeCarbsG)),waterMl=Math.max(0,num(input.waterMl));
+ var gly=(input.glycogen&&typeof input.glycogen==='object')?input.glycogen:{};
+ var smm=num(input.smm)>0?num(input.smm):(num(gly.smm)>0?num(gly.smm):33.1);
+ var capacity=num(gly.capacity)>0?num(gly.capacity):Math.max(350,smm*15+100);
+ var floor=Math.max(90,capacity*0.22);
+ var undigested=Math.max(0,num(gly.undigested));
+ var unit=input.unit==='imperial'?'imperial':'metric';
+ var lang=input.lang==='en'?'en':'zh';
+ var backfill=!!input.backfill;
+ var fatG=fCal/9,carbG=cCal/4,gramTotal=fatG+carbG;
+ var fatPct=gramTotal>0?fatG/gramTotal*100:0;
+ var carbPct=gramTotal>0?carbG/gramTotal*100:0;
+ var bodyFatG=fCal/7.7;
+ var hrRatio=(avgHr>0&&maxHr>0)?avgHr/maxHr:null;
+ var kcalPerMin=(fCal+cCal)/Math.max(1,minutes);
+ var intensity=hrRatio!==null?clamp(hrRatio,0,1):clamp(kcalPerMin/12,0,1);
+ var shareRatio=hrRatio!==null?hrRatio:intensity;
+ var glycogenShare=clamp(0.35+Math.max(0,shareRatio-0.55)*0.75,0.35,0.85);
+ var grossDraw=cCal/4.1*glycogenShare;
+ var left,eatenBack,netTaken,hasActualLeft=Number.isFinite(Number(gly.left))&&gly.left!==null&&gly.left!==undefined&&gly.left!=='';
+ if(hasActualLeft){
+  left=clamp(num(gly.left),0,capacity);
+  eatenBack=Math.min(intake,Math.max(0,capacity-left));
+  netTaken=Math.max(0,capacity-left-eatenBack);
+ }else{
+  left=clamp(capacity-grossDraw+intake,0,capacity);
+  eatenBack=Math.min(intake,Math.max(0,capacity-left));
+  netTaken=Math.max(0,capacity-left-eatenBack);
+ }
+ var usable=Math.max(0,left-floor);
+ var drawRate=distKm>0?grossDraw/distKm:0;
+ var rangeKm=drawRate>0?usable/drawRate:0;
+ var glycoWaterOrg=netTaken*4;
+ var sweatRateLh=clamp(0.35+intensity*0.9,0.35,1.4)*(weightKg/70);
+ var sweatG=Math.round(sweatRateLh*(minutes/60)*1000/10)*10;
+ var waterLoss=netTaken*3+sweatG;
+ var totalDrop=bodyFatG+glycoWaterOrg+sweatG;
+ var fatRateKm=distKm>0?fatG/distKm:0,carbRateKm=distKm>0?carbG/distKm:0;
+ var rateFactor=unit==='imperial'?MI:1;
+ var out={
+  mode:mode,unit:unit,lang:lang,backfill:backfill,
+  basis:input.basis||(backfill?'history-backfill':mode),
+  fCal:fCal,cCal:cCal,distKm:distKm,minutes:minutes,
+  fatG:fatG,carbG:carbG,fatPct:fatPct,carbPct:carbPct,
+  fatGramPct:fatPct,carbGramPct:carbPct,bodyFatG:bodyFatG,
+  capacity:capacity,floor:floor,glycogenShare:glycogenShare,
+  grossDraw:grossDraw,eatenBack:eatenBack,netTaken:netTaken,left:left,
+  undigested:undigested,intakeCarbsG:intake,waterMl:waterMl,
+  usable:usable,drawRateGPerKm:drawRate,rangeKm:rangeKm,rangeMi:rangeKm/MI,
+  range:unit==='imperial'?rangeKm/MI:rangeKm,
+  glycoWaterOrg:glycoWaterOrg,waterLoss:waterLoss,sweatG:sweatG,
+  sweatRateLh:sweatRateLh,intensity:intensity,totalDrop:totalDrop,
+  fatRateGPerKm:fatRateKm,carbRateGPerKm:carbRateKm,
+  fatRate:fatRateKm*rateFactor,carbRate:carbRateKm*rateFactor,
+  oilTbsp:fatG/14,toastSlices:carbG/14,
+  eatHalfG:carbG*0.5,eatAllG:carbG,
+  eatHalfToast:carbG*0.5/14,eatAllToast:carbG/14,
+  weightKg:weightKg,smm:smm,avgHr:avgHr,maxHr:maxHr,
+  hasActualLeft:hasActualLeft,
+  identity:eatenBack+netTaken+left
+ };
+ lastCalc={mode:mode,basis:out.basis,
+  inputs:{mode:mode,fCal:fCal,cCal:cCal,distKm:distKm,minutes:minutes,
+   avgHr:avgHr,maxHr:maxHr,weightKg:weightKg,intakeCarbsG:intake,waterMl:waterMl,
+   glycogen:{capacity:num(gly.capacity)>0?num(gly.capacity):null,
+    left:hasActualLeft?num(gly.left):null,undigested:undigested},
+   smm:smm,unit:unit,lang:lang,backfill:backfill},
+  outputs:{fatG:r2(fatG),carbG:r2(carbG),fatPct:r1(fatPct),carbPct:r1(carbPct),
+   bodyFatG:r1(bodyFatG),capacity:r1(capacity),floor:r1(floor),
+   grossDraw:r1(grossDraw),eatenBack:r1(eatenBack),netTaken:r1(netTaken),
+   left:r1(left),undigested:r1(undigested),usable:r1(usable),
+   rangeKm:r1(rangeKm),glycoWaterOrg:r1(glycoWaterOrg),
+   waterLoss:r1(waterLoss),sweatG:sweatG,totalDrop:r1(totalDrop),
+   fatRate:r2(out.fatRate),carbRate:r2(out.carbRate),
+   oilTbsp:r1(out.oilTbsp),toastSlices:r1(out.toastSlices),
+   identity:r1(out.identity)}};
+ return out;
+}
+
+/* ---------- copy (CONFLICTS-UX section 3) ---------- */
+var T={
+ zh:{open:'點開看拆解',hide:'收起拆解',
+  titleA:'消耗拆解：脂肪、碳水與體重',
+  legendPre:'跑完預計會燒掉這些（模型估算）',legendPost:'這場實際燒掉這些（模型估算）',
+  ratioNote:'下面換算成克數，所以比例和上面熱量條不同。',
+  backfill:'依目前個人資料回推',
+  fatBurned:'燃燒的脂肪',carbBurned:'燃燒的碳水',byWeight:'重量占比',
+  rateNoteKm:'每跑 1 km 燒掉',rateNoteMi:'每跑 1 mi 燒掉',
+  oil:'約等於 {n} 湯匙油的脂肪量',
+  toast:'約等於 {n} 片吐司的碳水量（一片約 14 g 碳水）',
+  dropTitle:'體重約少 {g} g（未扣喝水）',
+  bodyFat:'體脂（含水分）',glycoWater:'肝醣＋綁住的水',sweat:'流汗（約）',
+  conclusion:'掉的體重裡約 {w} g 是水，喝水就會回升；約 {f} g 是體脂，不會因喝水回來。',
+  waterNote:'已記錄飲水 {ml} ml，實際掉重會再少約 {g} g。',
+  rehydrate:'跑後記得補水。',
+  titleB:'肝醣庫存（身體存的碳水）',
+  capacity:'你的肝醣庫存（依骨骼肌估算）共 {g} g',
+  eatenBack:'吃進去補回來',taken:'從庫存扣掉',left:'還剩',
+  battery:'電池 % 只算「還能用」的部分，保留底線 {g} g 不算。',
+  fullStore:'假設開跑時庫存是滿的。',
+  absorbing:'剛吃下、還在吸收約 {g} g',
+  intakeNote:'吃進去共 {a} g，其中補回庫存 {b} g。',
+  rangePre:'跑完後庫存約還夠再跑 {d} {u}',
+  rangePost:'照目前速度約還夠跑 {d} {u}',
+  capHalf:'想繼續減脂：吃回約一半碳水 {g} g（約 {n} 片吐司）',
+  capAll:'想完全恢復：吃回全部碳水 {g} g（約 {n} 片吐司）',
+  capNote:'這是跑後一餐的參考，不是醫囑；減脂看全天總量。',
+  disclaimer:'模型估算，不是量測；脂肪＋碳水兩類估算，蛋白質約占 3% 未分開計。流汗依時長與強度估算，未計室溫；掉重未扣喝水與尿液。'},
+ en:{open:'Tap for breakdown',hide:'Hide breakdown',
+  titleA:'Burn breakdown: fat, carbs & weight',
+  legendPre:'Expected burn for this run (estimate)',legendPost:'Actual burn this run (estimate)',
+  ratioNote:'Converted to grams below, so the split differs from the calorie bar above.',
+  backfill:'Back-filled from your current profile',
+  fatBurned:'Fat burned',carbBurned:'Carbs burned',byWeight:'by weight',
+  rateNoteKm:'burned per km',rateNoteMi:'burned per mi',
+  oil:'≈ the fat in {n} tbsp of oil',
+  toast:'≈ the carbs in {n} slices of toast (1 slice ≈14 g carbs)',
+  dropTitle:'≈{g} g lighter (drinks not subtracted)',
+  bodyFat:'Body fat (incl. water)',glycoWater:'Glycogen + its water',sweat:'Sweat (approx.)',
+  conclusion:'≈{w} g of the loss is water and returns when you drink; ≈{f} g is body fat and does not.',
+  waterNote:'Recorded drinks: {ml} ml, so the actual loss is about {g} g less.',
+  rehydrate:'Remember to rehydrate.',
+  titleB:'Glycogen store (stored carbs)',
+  capacity:'Your glycogen store (estimated from muscle mass): {g} g in total',
+  eatenBack:'Eaten back',taken:'Taken from store',left:'Left',
+  battery:'Battery % counts only the usable part; the {g} g reserve floor is excluded.',
+  fullStore:'Assumes a full store at the start.',
+  absorbing:'Just eaten, still absorbing ≈{g} g',
+  intakeNote:'Eaten in total: {a} g, of which {b} g went back into the store.',
+  rangePre:'After this run, ≈{d} {u} of store would remain',
+  rangePost:'≈{d} {u} more at current pace',
+  capHalf:'Fat-loss goal: eat back about half the carbs, {g} g (≈{n} slices of toast)',
+  capAll:'Full recovery: eat back all the carbs, {g} g (≈{n} slices of toast)',
+  capNote:'A guide for your post-run meal, not medical advice; fat loss depends on your whole day.',
+  disclaimer:'Model estimates, not measurements. Fat + carbs only; protein (~3%) is not split out. Sweat is estimated from duration and effort; room temperature not included. Weight change excludes drinks and urine.'}
+};
+function fill(str,map){return str.replace(/\{(\w+)\}/g,function(m,k){return map[k]!==undefined?map[k]:m;});}
+function f0(v){return Math.round(num(v)).toLocaleString('en-US');}
+function f1(v){return (Math.round(num(v)*10)/10).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});}
+function f2(v){return (Math.round(num(v)*100)/100).toFixed(2);}
+
+/* ---------- render ---------- */
+var C={fat:'#FFD60A',carb:'#0A84FF',green:'#32D74B',gray:'#3a3f47',sweat:'#5E8B9E'};
+function bar(segs){
+ return '<div class="v65-bar">'+segs.map(function(s){
+  return '<div class="v65-seg" style="flex-grow:'+Math.max(0,num(s.g))+';background:'+s.color+';color:'+s.fg+'"><span>'+f0(s.g)+'</span></div>';
+ }).join('')+'</div>';
+}
+function legend(items){
+ return '<div class="v65-legend">'+items.map(function(it){
+  return '<span class="v65-leg"><span class="v65-dot" style="background:'+it.color+'"></span>'+it.name+' <b>'+it.val+'</b></span>';
+ }).join('')+'</div>';
+}
+function renderHTML(o){
+ var t=T[o.lang],imp=o.unit==='imperial',du=imp?'mi':'km';
+ var rateUnit=imp?'g/mi':'g/km';
+ var fatRateTxt=o.distKm>0?f2(o.fatRate)+' '+rateUnit:'—';
+ var carbRateTxt=o.distKm>0?f2(o.carbRate)+' '+rateUnit:'—';
+ var rangeTxt=o.drawRateGPerKm>0?f1(o.range):'—';
+ var h='';
+ h+='<div class="v65-h">'+t.titleA+'</div>';
+ h+='<div class="v65-note">'+(o.mode==='pre'?t.legendPre:t.legendPost)+'</div>';
+ h+='<div class="v65-note dim">'+t.ratioNote+'</div>';
+ if(o.backfill)h+='<div class="v65-note">'+t.backfill+'</div>';
+ h+=bar([{g:o.fatG,color:C.fat,fg:'#111'},{g:o.carbG,color:C.carb,fg:'#fff'}]);
+ h+=legend([
+  {color:C.fat,name:t.fatBurned,val:f1(o.fatG)+' g · '+f1(o.fatPct)+'% '+t.byWeight},
+  {color:C.carb,name:t.carbBurned,val:f1(o.carbG)+' g · '+f1(o.carbPct)+'% '+t.byWeight}]);
+ h+='<div class="v65-note dim">'+(imp?t.rateNoteMi:t.rateNoteKm)+'</div>';
+ h+='<div class="v65-row"><span class="v65-name">'+t.fatBurned+'</span>'
+   +'<span class="v65-num">'+f0(o.fCal)+' kcal</span>'
+   +'<span class="v65-num">'+f1(o.fatG)+' g</span>'
+   +'<span class="v65-num">'+fatRateTxt+'</span>'
+   +'<span class="v65-equiv">'+fill(t.oil,{n:f1(o.oilTbsp)})+'</span></div>';
+ h+='<div class="v65-row"><span class="v65-name">'+t.carbBurned+'</span>'
+   +'<span class="v65-num">'+f0(o.cCal)+' kcal</span>'
+   +'<span class="v65-num">'+f1(o.carbG)+' g</span>'
+   +'<span class="v65-num">'+carbRateTxt+'</span>'
+   +'<span class="v65-equiv">'+fill(t.toast,{n:f1(o.toastSlices)})+'</span></div>';
+ h+='<div class="v65-h">'+fill(t.dropTitle,{g:f0(o.totalDrop)})+'</div>';
+ h+=bar([{g:o.bodyFatG,color:C.fat,fg:'#111'},{g:o.glycoWaterOrg,color:C.carb,fg:'#fff'},{g:o.sweatG,color:C.sweat,fg:'#fff'}]);
+ h+=legend([
+  {color:C.fat,name:t.bodyFat,val:f0(o.bodyFatG)+' g'},
+  {color:C.carb,name:t.glycoWater,val:f0(o.glycoWaterOrg)+' g'},
+  {color:C.sweat,name:t.sweat,val:f0(o.sweatG)+' g'}]);
+ h+='<div class="v65-note">'+fill(t.conclusion,{w:f0(o.waterLoss),f:f0(o.bodyFatG)})+'</div>';
+ if(o.waterMl>0)h+='<div class="v65-note">'+fill(t.waterNote,{ml:f0(o.waterMl),g:f0(o.waterMl)})+'</div>';
+ h+='<div class="v65-note dim">'+t.rehydrate+'</div>';
+ h+='<div class="v65-h">'+t.titleB+'</div>';
+ h+='<div class="v65-note">'+fill(t.capacity,{g:f0(o.capacity)})+'</div>';
+ h+=bar([{g:o.eatenBack,color:C.green,fg:'#04150a'},{g:o.netTaken,color:C.carb,fg:'#fff'},{g:o.left,color:C.gray,fg:'#fff'}]);
+ h+=legend([
+  {color:C.green,name:t.eatenBack,val:f0(o.eatenBack)+' g'},
+  {color:C.carb,name:t.taken,val:f0(o.netTaken)+' g'},
+  {color:C.gray,name:t.left,val:f0(o.left)+' g'}]);
+ h+='<div class="v65-note dim">'+fill(t.battery,{g:f0(o.floor)})+' '+t.fullStore+'</div>';
+ if(o.undigested>0.5)h+='<div class="v65-note">'+fill(t.absorbing,{g:f0(o.undigested)})+'</div>';
+ if(o.intakeCarbsG>o.eatenBack+0.5)h+='<div class="v65-note">'+fill(t.intakeNote,{a:f0(o.intakeCarbsG),b:f0(o.eatenBack)})+'</div>';
+ h+='<div class="v65-note">'+fill(o.mode==='pre'?t.rangePre:t.rangePost,{d:rangeTxt,u:du})+'</div>';
+ h+='<div class="v65-capsule half">'+fill(t.capHalf,{g:f0(o.eatHalfG),n:f1(o.eatHalfToast)})+'</div>';
+ h+='<div class="v65-capsule all">'+fill(t.capAll,{g:f0(o.eatAllG),n:f1(o.eatAllToast)})+'</div>';
+ h+='<div class="v65-note dim">'+t.capNote+'</div>';
+ h+='<div class="v65-note dim">'+t.disclaimer+'</div>';
+ h+='<button type="button" class="v65-collapse">'+t.hide+'</button>';
+ return h;
+}
+
+/* ---------- profile / inputs ---------- */
+function activeProfile(){
+ try{return AppState.state.profiles[AppState.state.activeP]||{};}catch(e){return{};}
+}
+function cleanProfile(raw){
+ try{return PhysioEngine.sanitize(raw||activeProfile());}
+ catch(e){return{lang:'zh',unit:'metric',wKG:70,smm:33.1,mHR:180};}
+}
+function langUnit(){var p=activeProfile();return{lang:p.lang==='en'?'en':'zh',unit:p.unit==='imperial'?'imperial':'metric'};}
+function intakeFromLog(log){
+ var carbs=0,water=0;
+ (Array.isArray(log)?log:[]).forEach(function(f){
+  if(!f||f.aborted)return;
+  if(f.type==='GEL')carbs+=Math.max(0,num(f.val1));
+  water+=Math.max(0,num(f.val2));
+ });
+ return{carbs:carbs,water:water};
+}
+function buildPreInput(){
+ var p=cleanProfile(),lu=langUnit();
+ var snap=[];try{snap=AppState.state.snapshot||[];}catch(e){}
+ var sim={dist:0,fCal:0,cCal:0};
+ try{sim=PhysioEngine.simulatePhysics(snap,AppState.state.hw);}catch(e){}
+ var hrSum=0,hrN=0;
+ snap.forEach(function(m){var hr=num(m&&m.hr);if(hr>0){hrSum+=hr;hrN++;}});
+ var planned=[];
+ try{var plans=AppState.state.fuelingPlans||{};
+  Object.keys(plans).forEach(function(k){(plans[k]||[]).forEach(function(f){if(f&&!f.skipped)planned.push(f);});});
+ }catch(e){}
+ var intake=intakeFromLog(planned);
+ return{mode:'pre',basis:'pre',fCal:sim.fCal,cCal:sim.cCal,distKm:sim.dist,
+  minutes:snap.length,avgHr:hrN?hrSum/hrN:0,maxHr:p.mHR,weightKg:p.wKG,smm:p.smm,
+  intakeCarbsG:intake.carbs,waterMl:intake.water,
+  glycogen:{capacity:Math.max(350,p.smm*15+100)},
+  unit:lu.unit,lang:lu.lang,backfill:false};
+}
+function buildPostInput(){
+ var post=window.__runproV65Post||{ms:0,dKm:0,fCal:0,cCal:0,avgHr:0,maxHr:0,fLog:[],snapshot:null,backfill:false,basis:'post'};
+ var lu=langUnit();
+ var viewing=null;try{viewing=window.App&&App.viewingProfile;}catch(e){}
+ var p=cleanProfile(viewing||activeProfile());
+ var snap=(post.snapshot&&typeof post.snapshot==='object')?post.snapshot:null;
+ var intake=intakeFromLog(post.fLog);
+ var weightKg=snap&&num(snap.weightKg)>0?num(snap.weightKg):p.wKG;
+ var smm=snap&&num(snap.smm)>0?num(snap.smm):p.smm;
+ var avgHr=post.avgHr>0?post.avgHr:(snap?num(snap.avgHr):0);
+ var maxHr=post.maxHr>0?post.maxHr:(snap&&num(snap.maxHr)>0?num(snap.maxHr):p.mHR);
+ var gly=snap?{capacity:num(snap.capacity),left:snap.left,undigested:num(snap.undigested)}
+             :{capacity:Math.max(350,smm*15+100)};
+ return{mode:'post',basis:post.basis||'post',fCal:post.fCal,cCal:post.cCal,
+  distKm:post.dKm,minutes:num(post.ms)/60000,avgHr:avgHr,maxHr:maxHr,
+  weightKg:weightKg,smm:smm,intakeCarbsG:intake.carbs,waterMl:intake.water,
+  glycogen:gly,unit:lu.unit,lang:lu.lang,backfill:!!post.backfill};
+}
+
+/* ---------- hist snapshot helper (called from histObj) ---------- */
+window.__runproV65SnapshotForHist=function(avH){
+ try{
+  var p=cleanProfile();
+  var cap=num(typeof RunAcc!=='undefined'&&RunAcc.maxGlycogen)||num(typeof RunAcc!=='undefined'&&RunAcc.startGlycogen)||Math.max(350,p.smm*15+100);
+  var snap={capacity:r1(cap),
+   left:r1(clamp(num(typeof RunAcc!=='undefined'&&RunAcc.currentGlycogen),0,cap)),
+   undigested:r1(Math.max(0,num(typeof RunAcc!=='undefined'&&RunAcc.undigestedCarbs))),
+   weightKg:r1(p.wKG),smm:r1(p.smm),avgHr:r1(num(avH)),
+   maxHr:r1(num(typeof RunAcc!=='undefined'&&RunAcc.mxH)||num(p.mHR))};
+  window.__runproV65LastSnapshot={snap:snap,
+   ms:num(typeof AppState!=='undefined'&&AppState.state.accumMs),
+   fCal:num(typeof RunAcc!=='undefined'&&RunAcc.fCal),
+   cCal:num(typeof RunAcc!=='undefined'&&RunAcc.cCal),at:Date.now()};
+  hit('hist-snapshot');
+  return snap;
+ }catch(e){return null;}
+};
+
+/* ---------- DOM entry / panel ---------- */
+var CHEV='<svg class="v65-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+var panels={};
+function makeWrap(kind){
+ var wrap=document.createElement('div');
+ wrap.className='v65-wrap';wrap.id=kind==='pre'?'v65PreWrap':'v65PostWrap';
+ var panelId=kind==='pre'?'v65PrePanel':'v65PostPanel';
+ wrap.innerHTML='<button type="button" class="v65-toggle" aria-expanded="false" aria-controls="'+panelId+'"><span class="v65-toggle-text"></span>'+CHEV+'</button>'
+  +'<div class="v65-panel" id="'+panelId+'" hidden></div>';
+ var st={kind:kind,wrap:wrap,toggle:wrap.querySelector('.v65-toggle'),
+  panel:wrap.querySelector('.v65-panel'),open:false,sig:'',down:null,suppress:null};
+ wrap.addEventListener('pointerdown',function(e){st.down={x:e.clientX,y:e.clientY,t:Date.now()};});
+ wrap.addEventListener('pointerup',function(e){
+  if(st.down&&Math.hypot(e.clientX-st.down.x,e.clientY-st.down.y)>10)
+   st.suppress={until:Date.now()+350,x:e.clientX,y:e.clientY};
+ });
+ wrap.addEventListener('click',function(e){
+  if(st.suppress&&Date.now()<st.suppress.until
+     &&Math.hypot(e.clientX-st.suppress.x,e.clientY-st.suppress.y)<=30)return;
+  if(st.down&&e.detail!==0&&Math.hypot(e.clientX-st.down.x,e.clientY-st.down.y)>10)return;
+  if(e.target.closest&&e.target.closest('.v65-collapse')){setOpen(st,false);return;}
+  if(e.target.closest&&e.target.closest('.v65-toggle'))setOpen(st,!st.open);
+ });
+ panels[kind]=st;
+ syncLabel(st);
+ return st;
+}
+function syncLabel(st){
+ var lu=langUnit(),t=T[lu.lang];
+ var txt=st.toggle.querySelector('.v65-toggle-text');
+ var want=st.open?t.hide:t.open;
+ if(txt&&txt.textContent!==want)txt.textContent=want;
+ st.lang=lu.lang;st.unit=lu.unit;
+}
+function inputSig(input){
+ return JSON.stringify([Math.round(num(input.fCal)*10),Math.round(num(input.cCal)*10),
+  Math.round(num(input.distKm)*1000),input.lang,input.unit,input.basis||'',
+  Math.round(num(input.intakeCarbsG)*10),Math.round(num(input.waterMl)),
+  Math.round(num(input.glycogen&&input.glycogen.capacity)*10),
+  input.glycogen&&input.glycogen.left!==undefined&&input.glycogen.left!==null
+   ?Math.round(num(input.glycogen.left)*10):null]);
+}
+function renderPanel(st){
+ try{
+  var input=st.kind==='pre'?buildPreInput():buildPostInput();
+  var out=calc(input);
+  st.panel.innerHTML=renderHTML(out);
+  st.sig=inputSig(input);
+  hit(st.kind+'-rendered');
+  if(out.backfill)hit('backfill-shown');
+ }catch(e){
+  st.panel.innerHTML='<div class="v65-note">—</div>';hit('render-error');
+ }
+}
+function setOpen(st,open){
+ st.open=!!open;
+ st.toggle.setAttribute('aria-expanded',st.open?'true':'false');
+ if(st.open){renderPanel(st);st.panel.hidden=false;hit(st.kind+'-opened');}
+ else st.panel.hidden=true;
+ syncLabel(st);
+}
+function ensurePanels(){
+ try{
+  if(!document.getElementById('v65PreWrap')){
+   var mix=document.getElementById('sEstFuelMix');
+   if(mix&&mix.parentElement){var pre=makeWrap('pre');mix.insertAdjacentElement('afterend',pre.wrap);hit('pre-entry');}
+  }
+  if(!document.getElementById('v65PostWrap')){
+   var labels=document.querySelector('#sumStatsBlock .fc-labels');
+   if(labels){var post=makeWrap('post');labels.insertAdjacentElement('afterend',post.wrap);hit('post-entry');}
+  }
+ }catch(e){}
+}
+
+/* ---------- post capture: last showSummaryModal wrapper ---------- */
+function capturePost(args){
+ var ms=num(args[0]),dKm=num(args[2]),fCal=num(args[4]),cCal=num(args[5]);
+ var aAvg=args[6]||{},aMax=args[7]||{};
+ var fLog=Array.isArray(args[11])?args[11].slice():[];
+ var fromHist=!!(window.App&&App.summaryFromHistory);
+ var snap=null,backfill=false,basis='post';
+ if(fromHist){
+  snap=window.__runproV65HistSnapshot||null;
+  window.__runproV65HistSnapshot=null;
+  backfill=!snap;basis=snap?'history-snapshot':'history-backfill';
+ }else{
+  var last=window.__runproV65LastSnapshot;
+  if(last&&Date.now()-last.at<1800000&&Math.abs(last.ms-ms)<2000
+     &&Math.abs(last.fCal-fCal)<2&&Math.abs(last.cCal-cCal)<2){
+   snap=last.snap;basis='post-snapshot';
+  }
+ }
+ window.__runproV65Post={ms:ms,dKm:dKm,fCal:fCal,cCal:cCal,
+  avgHr:num(aAvg.hr),maxHr:num(aMax.hr),fLog:fLog,fromHistory:fromHist,
+  snapshot:snap,backfill:backfill,basis:basis,at:Date.now()};
+ hit('post-captured');
+}
+function tryWrapSummary(){
+ try{
+  if(!window.App||typeof App.showSummaryModal!=='function'||App.__v65Wrapped)return;
+  var orig=App.showSummaryModal.bind(App);
+  App.showSummaryModal=function(){
+   capturePost(arguments);
+   var r=orig.apply(null,arguments);
+   ensurePanels();
+   if(panels.post){setOpen(panels.post,false);syncLabel(panels.post);}
+   return r;
+  };
+  App.__v65Wrapped=true;hit('summary-wrapped');
+ }catch(e){}
+}
+
+/* ---------- refresh: expanded pre follows course; lang/unit re-render ---------- */
+function syncAll(){
+ ensurePanels();tryWrapSummary();
+ var lu=langUnit();
+ ['pre','post'].forEach(function(kind){
+  var st=panels[kind];if(!st)return;
+  var changed=st.lang!==lu.lang||st.unit!==lu.unit;
+  syncLabel(st);
+  if(st.open&&changed)renderPanel(st);
+ });
+ var pre=panels.pre;
+ if(pre&&pre.open){
+  var view=document.getElementById('setup-view');
+  if(view&&!view.classList.contains('active')&&view.offsetParent===null){setOpen(pre,false);return;}
+  if(inputSig(buildPreInput())!==pre.sig)renderPanel(pre);
+ }
+}
+var syncTimer=null;
+function scheduleSync(){if(syncTimer)return;syncTimer=setTimeout(function(){syncTimer=null;syncAll();},250);}
+try{
+ var mo=new MutationObserver(function(muts){
+  for(var i=0;i<muts.length;i++){
+   var n=muts[i].target;
+   var el=n&&n.nodeType===1?n:(n&&n.parentElement);
+   if(el&&el.closest&&el.closest('.v65-wrap'))continue;
+   scheduleSync();return;
+  }
+ });
+ ['sEstStatsBlock','sumStatsBlock'].forEach(function(id){
+  var el=document.getElementById(id);
+  if(el)mo.observe(el,{childList:true,characterData:true,subtree:true});
+ });
+}catch(e){}
+ensurePanels();tryWrapSummary();
+setInterval(syncAll,1500);
+
+window.__runproV65={calc:calc,version:'v65',
+ renderPre:function(){if(panels.pre)renderPanel(panels.pre);},
+ renderPost:function(){if(panels.post)renderPanel(panels.post);}};
+window.__runproV65Calc=calc;
+window.__runproV65Debug=function(){
+ return{layer:'v65',
+  lastCalc:lastCalc?JSON.parse(JSON.stringify(lastCalc)):null,
+  fixHits:Object.assign({},fixHits),
+  post:window.__runproV65Post?{basis:window.__runproV65Post.basis,
+   fromHistory:window.__runproV65Post.fromHistory,
+   backfill:window.__runproV65Post.backfill,
+   hasSnapshot:!!window.__runproV65Post.snapshot}:null};
+};
+hit('layer-loaded');
 })();
 </script>
 
