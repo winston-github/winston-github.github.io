@@ -7132,6 +7132,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         let p = AppState.state.profiles[AppState.state.activeP]; let cM = Math.floor(AppState.state.accumMs / 60000); let safeStart = cM; this.manualSpeedHold=null;
         let liveProfile={...p,_applyOffsetAll:true,_curveOverride:AppState.state.remapCurve||null}; let res = PhysioEngine.solveBlueprint(liveProfile, AppState.state.hw, safeStart, AppState.state.snapshot); /* v42 Bug2 */
         AppState.state.snapshot = res.matrix; AppState.state.estTotKm = PhysioEngine.simulatePhysics(AppState.state.snapshot, AppState.state.hw).dist;
+        RunAcc.targetCalReady=false; /* v73: plan changed, rAct target must re-derive */
         this.saveData(); this.charts.drawAll();
 
         let isMet = p.unit !== 'imperial';
@@ -7581,8 +7582,8 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         const f=document.getElementById('batFill'),w=document.getElementById('batWave'),t=document.getElementById('batText'),icon=document.querySelector('.energy-bolt');if(!f||!w||!t)return;
         let ready=RunAcc.glycogenReady&&Number.isFinite(Number(RunAcc.currentGlycogen))&&Number(RunAcc.startGlycogen)>0,protectedFloor=ready?Math.max(90,RunAcc.startGlycogen*.22):0,usableStart=Math.max(1,RunAcc.startGlycogen-protectedFloor),usableNow=ready?Math.max(0,RunAcc.currentGlycogen-protectedFloor):usableStart,reserve=ready?Utils.clamp(usableNow/usableStart*100,0,100):100,pending=ready?Utils.clamp((Number(RunAcc.undigestedCarbs)||0)/usableStart*100,0,100):0;
         let fh=24*reserve/100,wh=24*Math.min(100-reserve,pending)/100;f.setAttribute('y',(24-fh).toFixed(2));f.setAttribute('height',fh.toFixed(2));w.setAttribute('y',(24-fh-wh).toFixed(2));w.setAttribute('height',wh.toFixed(2));
-        let c='var(--neon-green)',zone='normal';if(reserve<=15){c='var(--neon-red)';zone='critical';}else if(reserve<=25){c='#FF9500';zone='fuel-now';}else if(reserve<=40){c='var(--neon-yellow)';zone='prepare';}f.style.fill=c;t.textContent=Math.round(reserve)+'%';t.style.color=c;t.dataset.energyZone=zone;if(icon)icon.style.filter=`drop-shadow(0 0 5px ${c})`;t.parentElement.classList.toggle('bat-blink',reserve<=15);w.classList.toggle('purple-bloat',reserve+pending>100.5);
-        let _zh=((AppState.state.profiles[AppState.state.activeP]||{}).lang!=='en'),_lbl=document.getElementById('batLabel'),_cap=(_zh?'能量 ':'Energy ')+Math.round(reserve)+'%';if(_lbl)_lbl.textContent=_zh?'能量':'Energy';t.parentElement.setAttribute('aria-label',_cap);t.parentElement.title=_cap;
+        let c='var(--neon-green)',zone='normal';if(reserve<=15){c='var(--neon-red)';zone='critical';}else if(reserve<=25){c='#FF9500';zone='fuel-now';}else if(reserve<=40){c='var(--neon-yellow)';zone='prepare';}f.style.fill=c;let _rp=reserve>99&&reserve<100?(Math.floor(reserve*10)/10).toFixed(1):(reserve>0&&reserve<1?(Math.ceil(reserve*10)/10).toFixed(1):String(Math.round(reserve)));t.textContent=_rp+'%'; /* v73: 99.9% not stuck 100% */t.style.color=c;t.dataset.energyZone=zone;if(icon)icon.style.filter=`drop-shadow(0 0 5px ${c})`;t.parentElement.classList.toggle('bat-blink',reserve<=15);w.classList.toggle('purple-bloat',reserve+pending>100.5);
+        let _zh=((AppState.state.profiles[AppState.state.activeP]||{}).lang!=='en'),_lbl=document.getElementById('batLabel'),_cap=(_zh?'能量 ':'Energy ')+_rp+'%';if(_lbl)_lbl.textContent=_zh?'能量':'Energy';t.parentElement.setAttribute('aria-label',_cap);t.parentElement.title=_cap;
     }
     computeRunStats(matrix, accumMs, isActual) {
         let stats = { distKm: 0, elevM: 0, fCal: 0, cCal: 0, zs: [0,0,0,0,0], totalKcal: 0 };
@@ -7597,16 +7598,28 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
 
     renderStatsBlock(prefix, stats, profile, opts = {}) {
         let d = (Object.prototype.hasOwnProperty.call(i18n,profile.lang)?i18n[profile.lang]:i18n.zh) /* v67 proto */; let isMet = profile.unit !== 'imperial';
+        /* v73: largest-remainder so shown parts add to shown total
+           (fat+carb kcal = total kcal; zones = total minutes) */
+        const _alloc=(vals,scale=1)=>{let tot=Math.round(vals.reduce((a,v)=>a+Math.max(0,+v||0),0)*scale);
+          let base=vals.map(v=>Math.floor(Math.max(0,+v||0)*scale));
+          let rem=tot-base.reduce((a,v)=>a+v,0);
+          let order=vals.map((v,i)=>({i,frac:Math.max(0,+v||0)*scale-base[i]})).sort((a,b)=>b.frac-a.frac||a.i-b.i);
+          for(let k=0;k<order.length&&rem>0;k++){base[order[k].i]++;rem--;}
+          return{total:tot/scale,parts:base.map(v=>v/scale)};};
+        const _kScale=(Math.max(0,+stats.fCal||0)+Math.max(0,+stats.cCal||0))<10?10:1; /* v73 same early decimals as energy page */
+        const _fmtK=v=>_kScale===10?(Math.round(v*10)/10).toFixed(1):String(Math.round(v));
+        const _kcal=_alloc([stats.fCal,stats.cCal],_kScale);
+        const _zones=_alloc(stats.zs||[0,0,0,0,0]);
         Binder.updateBatch({
             [`${prefix}Dist`]: `${(isMet ? stats.distKm : stats.distKm/1.609344).toFixed(2)} ${isMet?'km':'mi'}`,
             [`${prefix}Elev`]: `${Math.round(isMet ? stats.elevM : stats.elevM*3.28084)} ${isMet?'m':'ft'}`,
-            [`${prefix}Kcal`]: `${Math.round(stats.totalKcal)} kcal`,
-            [`${prefix}z1`]: `${d.zones[0]} ${Math.round(stats.zs[0])} ${d.unit_min}`, [`${prefix}z2`]: `${d.zones[1]} ${Math.round(stats.zs[1])} ${d.unit_min}`,
-            [`${prefix}z3`]: `${d.zones[2]} ${Math.round(stats.zs[2])} ${d.unit_min}`, [`${prefix}z4`]: `${d.zones[3]} ${Math.round(stats.zs[3])} ${d.unit_min}`,
-            [`${prefix}z5`]: `${d.zones[4]} ${Math.round(stats.zs[4])} ${d.unit_min}`
+            [`${prefix}Kcal`]: `${_fmtK(_kcal.total)} kcal`,
+            [`${prefix}z1`]: `${d.zones[0]} ${_zones.parts[0]} ${d.unit_min}`, [`${prefix}z2`]: `${d.zones[1]} ${_zones.parts[1]} ${d.unit_min}`,
+            [`${prefix}z3`]: `${d.zones[2]} ${_zones.parts[2]} ${d.unit_min}`, [`${prefix}z4`]: `${d.zones[3]} ${_zones.parts[3]} ${d.unit_min}`,
+            [`${prefix}z5`]: `${d.zones[4]} ${_zones.parts[4]} ${d.unit_min}`
         });
         if(prefix==='sEst'){
-            Binder.updateBatch({sEstFatCal:`${Math.round(stats.fCal)} kcal`,sEstCarbCal:`${Math.round(stats.cCal)} kcal`});
+            Binder.updateBatch({sEstFatCal:`${_fmtK(_kcal.parts[0])} kcal`,sEstCarbCal:`${_fmtK(_kcal.parts[1])} kcal`}); /* v73 allocated */
             let total=Math.max(0,stats.totalKcal),fatPct=total>0?(stats.fCal/total)*100:50;
             let fatBar=document.getElementById('sEstFatBar'),carbBar=document.getElementById('sEstCarbBar');if(fatBar)fatBar.style.width=`${fatPct}%`;if(carbBar)carbBar.style.width=`${100-fatPct}%`;
         }
@@ -7614,7 +7627,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
           let targetF=Math.max(0,Number(RunAcc.targetFCal)||0),targetC=Math.max(0,Number(RunAcc.targetCCal)||0);
           if(!RunAcc.targetCalReady||targetF+targetC<=0){let target=PhysioEngine.simulatePhysics(AppState.state.snapshot||[],AppState.state.hw);targetF=RunAcc.targetFCal=Number(target.fCal)||0;targetC=RunAcc.targetCCal=Number(target.cCal)||0;RunAcc.targetCalReady=true;}
           let fatDone=Math.max(0,Number(stats.fCal)||0),carbDone=Math.max(0,Number(stats.cCal)||0),fatProgress=targetF>0?Utils.clamp(fatDone/targetF*100,0,100):0,carbProgress=targetC>0?Utils.clamp(carbDone/targetC*100,0,100):0;
-          Binder.updateBatch({rActFatCal:`${Math.round(fatDone)} / ${Math.round(targetF)} kcal`,rActCarbCal:`${Math.round(carbDone)} / ${Math.round(targetC)} kcal`});
+          let _done=_alloc([fatDone,carbDone],_kScale),_tgt=_alloc([targetF,targetC]);Binder.updateBatch({rActFatCal:`${_fmtK(_done.parts[0])} / ${_tgt.parts[0]} kcal`,rActCarbCal:`${_fmtK(_done.parts[1])} / ${_tgt.parts[1]} kcal`}); /* v73 allocated */
           let fatBar=document.getElementById('rActFatBar'),carbBar=document.getElementById('rActCarbBar');if(fatBar)fatBar.style.width=`${fatProgress}%`;if(carbBar)carbBar.style.width=`${carbProgress}%`;
         }
         if (prefix === 'sum') {
@@ -7635,8 +7648,8 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
                 sumAvgGAP: `${Utils.getPaceStr(avgGapSpd, isMet)} (${avgInc.toFixed(1)}%)`,
                 sumMaxGAP: `${Utils.getPaceStr(maxGapSpd, isMet)} (${maxGapItem.inc.toFixed(1)}%)`,
                 sumMinGAP: `${Utils.getPaceStr(minGapSpd, isMet)} (${minGapItem.inc.toFixed(1)}%)`,
-                sumFatCal: `${Math.round(stats.fCal)} kcal`,
-                sumCarbCal: `${Math.round(stats.cCal)} kcal`
+                sumFatCal: `${_fmtK(_kcal.parts[0])} kcal`,
+                sumCarbCal: `${_fmtK(_kcal.parts[1])} kcal`
             });
 
             let fPct = (stats.fCal / Math.max(1, stats.totalKcal)) * 100; document.getElementById('sumFatBar').style.width = `${fPct}%`; document.getElementById('sumCarbBar').style.width = `${100 - fPct}%`;
@@ -12915,13 +12928,19 @@ function remapRemaining(trigger){
       var blend=i<5?i/5:1,oldHr=cell.hr,oldLac=cell.lac;
       cell.spd=nc.spd;cell.inc=nc.inc;cell.rawSpd=nc.rawSpd;cell.rawInc=nc.rawInc;
       if(nc.phase)cell.phase=nc.phase;
+      /* v73: sync per-minute energy/zones with the new curve, else
+         simulatePhysics dist uses new spd but kcal/zones stay old */
+      cell.fCal=nc.fCal;cell.cCal=nc.cCal;cell.cal=nc.cal;
+      cell.z=nc.z;cell.zs=nc.zs?nc.zs.slice():nc.zs;cell.dist=nc.dist;
       if(typeof oldHr==='number'&&typeof nc.hr==='number')cell.hr=oldHr+(nc.hr-oldHr)*blend;
       if(typeof oldLac==='number'&&typeof nc.lac==='number')cell.lac=oldLac+(nc.lac-oldLac)*blend;
       if(st.matrix&&st.matrix[elapsed+i]&&st.matrix[elapsed+i]!==cell){
         var mc=st.matrix[elapsed+i];mc.spd=nc.spd;mc.inc=nc.inc;mc.rawSpd=nc.rawSpd;mc.rawInc=nc.rawInc;if(nc.phase)mc.phase=nc.phase;
+        mc.fCal=nc.fCal;mc.cCal=nc.cCal;mc.cal=nc.cal;mc.z=nc.z;mc.zs=nc.zs?nc.zs.slice():nc.zs;mc.dist=nc.dist; /* v73 */
       }
     }
     st.estTotKm=PhysioEngine.simulatePhysics(st.snapshot,st.hw).dist;
+    try{RunAcc.targetCalReady=false;}catch(e){} /* v73 */
     /* v42 Bug2 root fix: remap previously mutated snapshot cells only; the next
        manual adjustment re-solved the ORIGINAL blueprint and overwrote the
        remapped curve (speed jumped back). Store the remapped remaining curve
@@ -15283,7 +15302,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v72',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v73',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -15301,6 +15320,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
     try { payload.v68 = window.__runproV68Debug ? __runproV68Debug() : null; } catch (e) { payload.v68 = null; } /* v68 beat timeline + energy panel */
     try { payload.v69 = window.__runproV69Debug ? __runproV69Debug() : null; } catch (e) { payload.v69 = null; } /* v69 energy redesign */
     try { payload.v72 = window.__runproV72Debug ? __runproV72Debug() : null; } catch (e) { payload.v72 = null; } /* v72 dedup + main-bar heading */
+    try { payload.v73 = window.__runproV73Debug ? __runproV73Debug() : null; } catch (e) { payload.v73 = null; } /* v73 numeric consistency */
     payload.beatYieldLog = (window.__runproBeatYieldLog || []).slice();
     if (final) {
       try {
@@ -17320,13 +17340,14 @@ function calc(input){
  var glycogenShare=clamp(0.35+Math.max(0,shareRatio-0.55)*0.75,0.35,0.85);
  var grossDraw=cCal/4.1*glycogenShare;
  var left,eatenBack,netTaken,hasActualLeft=Number.isFinite(Number(gly.left))&&gly.left!==null&&gly.left!==undefined&&gly.left!=='';
+ var absorbed=Math.max(0,intake-undigested); /* v73: still-absorbing is pending, not yet back in store (matches top energy %) */
  if(hasActualLeft){
   left=clamp(num(gly.left),0,capacity);
-  eatenBack=Math.min(intake,Math.max(0,capacity-left));
+  eatenBack=Math.min(absorbed,Math.max(0,capacity-left));
   netTaken=Math.max(0,capacity-left-eatenBack);
  }else{
-  left=clamp(capacity-grossDraw+intake,0,capacity);
-  eatenBack=Math.min(intake,Math.max(0,capacity-left));
+  left=clamp(capacity-grossDraw+absorbed,0,capacity);
+  eatenBack=Math.min(absorbed,Math.max(0,capacity-left));
   netTaken=Math.max(0,capacity-left-eatenBack);
  }
  var usable=Math.max(0,left-floor);
@@ -17334,7 +17355,7 @@ function calc(input){
  var rangeKm=drawRate>0?usable/drawRate:0;
  var glycoWaterOrg=netTaken*4;
  var sweatRateLh=clamp(0.35+intensity*0.9,0.35,1.4)*(weightKg/70);
- var sweatG=Math.round(sweatRateLh*(minutes/60)*1000/10)*10;
+ var sweatG=sweatRateLh*(minutes/60)*1000; /* v73: no 10g jump; display allocation rounds */
  var waterLoss=netTaken*3+sweatG;
  var totalDrop=bodyFatG+glycoWaterOrg+sweatG;
  var fatRateKm=distKm>0?fatG/distKm:0,carbRateKm=distKm>0?carbG/distKm:0;
@@ -17444,6 +17465,37 @@ function fill(str,map){return str.replace(/\{(\w+)\}/g,function(m,k){return map[
 function f0(v){return Math.round(num(v)).toLocaleString('en-US');}
 function f1(v){return (Math.round(num(v)*10)/10).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});}
 function f2(v){return (Math.round(num(v)*100)/100).toFixed(2);}
+/* v73 display consistency: largest-remainder allocation so shown parts
+   always add up to the shown total; adaptive decimals so a non-zero
+   early value never renders as 0.0 / 0. */
+function allocParts(vals,scale){
+ var sc=scale||1,tot=Math.round(vals.reduce(function(a,v){return a+Math.max(0,num(v));},0)*sc);
+ var base=vals.map(function(v){return Math.floor(Math.max(0,num(v))*sc);});
+ var rem=tot-base.reduce(function(a,v){return a+v;},0);
+ var order=vals.map(function(v,i){return{i:i,frac:Math.max(0,num(v))*sc-base[i]};})
+  .sort(function(a,b){return b.frac-a.frac||a.i-b.i;});
+ for(var k=0;k<order.length&&rem>0;k++){base[order[k].i]++;rem--;}
+ return{total:tot/sc,parts:base.map(function(v){return v/sc;})};
+}
+function fmtAlloc(v,scale){
+ if(scale===10)return (Math.round(num(v)*10)/10).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
+ return f0(v);
+}
+function fmtGram(v){ /* main-bar grams: never fake 0.0 */
+ var g=Math.max(0,num(v));
+ if(g>0&&g<0.005)return '<0.01 g';
+ if(g<1)return (Math.round(g*100)/100).toFixed(2)+' g';
+ return f1(g)+' g';
+}
+function fmtSegGram(v,scale,raw){
+ var g=Math.max(0,num(v)),r=raw===undefined?g:Math.max(0,num(raw));
+ if(scale===10){
+  if(r>0&&g<0.05)return '<0.1 g'; /* allocated 0.0 but real >0 */
+  return f1(g)+' g';
+ }
+ if(r>0&&g<0.5)return '<1 g';
+ return f0(g)+' g';
+}
 
 /* ---------- render ---------- */
 var C={fat:'#FFD60A',carb:'#0A84FF',green:'#32D74B',gray:'#3a3f47',sweat:'#5E8B9E'};
@@ -17458,34 +17510,50 @@ function legend(items){
  }).join('')+'</div>';
 }
 function thinBar(segs){
- return '<div class="v69-thin" role="img" aria-label="'+segs.filter(function(sg){return num(sg.g)>0.05;}).map(function(sg){return sg.name+' '+f0(sg.g)+' g';}).join(', ')+'">'+segs.map(function(sg){
-  return '<div data-seg="'+sg.key+'" data-color="'+sg.color+'" style="flex-grow:'+Math.max(0,num(sg.g))+';background:'+sg.color+'"></div>';
+ /* v73: normalize widths to share % (raw grams as flex-grow left an
+    unlabeled dark remainder when the total was <1g); every >0 segment
+    gets a label; label grams are largest-remainder allocated so they
+    add up to the heading total. Small totals use 0.1g allocation. */
+ var tot=segs.reduce(function(a,sg){return a+Math.max(0,num(sg.g));},0);
+ var scale=segs[0]&&segs[0]._forceScale?segs[0]._forceScale:(tot<20?10:1);
+ var alloc=allocParts(segs.map(function(sg){return sg.g;}),scale);
+ segs.forEach(function(sg,i){sg._disp=alloc.parts[i];sg._scale=scale;});
+ var aria=segs.filter(function(sg){return num(sg.g)>0.0005;}).map(function(sg){
+  return sg.name+' '+fmtSegGram(sg._disp,scale,sg.g);}).join(', ');
+ return '<div class="v69-thin" role="img" aria-label="'+aria+'">'+segs.map(function(sg){
+  var w=tot>0?Math.max(0,num(sg.g))/tot*100:0;
+  return '<div data-seg="'+sg.key+'" data-color="'+sg.color+'" style="flex:0 0 '+w.toFixed(2)+'%;background:'+sg.color+'"></div>';
  }).join('')+'</div>'+segLabels(segs);
 }
-/* v70: label every visible segment right under its bar, same order and
-   hue as the segment; zero-gram segments get no label (no invisible
-   colors to hunt for). Label text uses a lightened hue where the raw
-   segment color would be unreadable on black (gray/teal). */
 var v70LabelHit=false;
 function segLabels(segs){
- var vis=segs.filter(function(sg){return num(sg.g)>0.05;});
+ var vis=segs.filter(function(sg){return num(sg.g)>0.0005;});
  if(!vis.length)return '';
  if(!v70LabelHit){v70LabelHit=true;hit('v70-seg-labels');}
+ hit('v73-seg-alloc');
  return '<div class="v70-seglabs" style="grid-template-columns:repeat('+vis.length+',minmax(0,1fr))">'
   +vis.map(function(sg){
-   var g=num(sg.g),gt=g<0.5?'<1':f0(g);
    return '<span class="v70-seglab" data-seg="'+sg.key+'" data-color="'+sg.color+'" style="color:'+(sg.fg||sg.color)+'">'
     +'<span class="v70-dot" style="background:'+sg.color+'"></span>'
-    +'<span>'+sg.name+' <b>'+gt+' g</b></span></span>';
+    +'<span>'+sg.name+' <b>'+fmtSegGram(sg._disp!==undefined?sg._disp:sg.g,sg._scale||1,sg.g)+'</b></span></span>';
   }).join('')+'</div>';
 }
 function renderHTML(o){
  var t=T[o.lang],imp=o.unit==='imperial',du=imp?'mi':'km';
  var rangeTxt=o.drawRateGPerKm>0?f1(o.range):'—';
- var distTxt=f1(imp?o.distKm/MI:o.distKm)+' '+du;
+ /* v73: distance 2dp like the top bar (0.03 km, not 0.0); live/post
+    elapsed as clock (0:08) so early seconds are not "0 分鐘". */
+ var distTxt=(imp?o.distKm/MI:o.distKm).toFixed(2)+' '+du;
  var mins=Math.round(o.minutes);
- var timeTxt=o.lang==='en'?(mins>=60?Math.floor(mins/60)+'h '+(mins%60)+'m':mins+' min')
-  :(mins>=60?Math.floor(mins/60)+' 小時 '+(mins%60)+' 分':mins+' 分鐘');
+ var timeTxt;
+ if(o.mode==='pre'){
+  timeTxt=o.lang==='en'?(mins>=60?Math.floor(mins/60)+'h '+(mins%60)+'m':mins+' min')
+   :(mins>=60?Math.floor(mins/60)+' 小時 '+(mins%60)+' 分':mins+' 分鐘');
+ }else{
+  var secTot=Math.max(0,Math.round(o.minutes*60));
+  var hh=Math.floor(secTot/3600),mm=Math.floor(secTot%3600/60),ss=secTot%60;
+  timeTxt=(hh>0?hh+':'+String(mm).padStart(2,'0'):mm)+':'+String(ss).padStart(2,'0');
+ }
  var heroLabel=o.mode==='pre'?t.heroPre:(o.mode==='live'?t.heroLive:t.heroPost);
  /* v69 main bar: SAME heat split, colors and order as the entry strip
     (fat kcal left yellow, carb kcal right blue) so opening it feels
@@ -17497,7 +17565,7 @@ function renderHTML(o){
     full grams+kcal, so no progress point can clip text. */
  var heatTot=Math.max(0,o.fCal)+Math.max(0,o.cCal);
  var fatShare=heatTot>0?Math.max(0,o.fCal)/heatTot:0.5,carbShare=1-fatShare;
- var fatTxt=f1(o.fatG)+' g',carbTxt=f1(o.carbG)+' g';
+ var fatTxt=fmtGram(o.fatG),carbTxt=fmtGram(o.carbG); /* v73 never 0.0g for non-zero */
  var fatInner=(fatShare>=0.32&&fatTxt.length<=7)?'<span>'+fatTxt+'</span>':'';
  var carbInner=(carbShare>=0.32&&carbTxt.length<=7)?'<span>'+carbTxt+'</span>':'';
  if(!fatInner||!carbInner)hit('v71-mainbar-label-only');
@@ -17505,28 +17573,54 @@ function renderHTML(o){
     exactly once (inside the segment when it fits, else in the label
     below); labels otherwise carry name+kcal only. Right side shows
     fat heat share, not a repeated total. */
+ /* v73: kcal parts allocated to the hero total; early (<10 kcal)
+    one decimal everywhere so 1 = 0 + 0 can never happen. */
+ var kcalScale=heatTot<10?10:1;
+ var kcalAlloc=allocParts([o.fCal,o.cCal],kcalScale);
+ var heroTxt=fmtAlloc(kcalAlloc.total,kcalScale);
+ var shareTxt=heatTot<20?f1(fatShare*100):f0(fatShare*100);
  var burnHead='<div class="v69-h v72-burnh"><span>'+t.burnTitle+'</span>'
-  +(heatTot>0?'<span class="v70-sum">'+fill(t.fatShare,{p:f0(fatShare*100)})+'</span>':'')
+  +(heatTot>0?'<span class="v70-sum">'+fill(t.fatShare,{p:shareTxt})+'</span>':'')
   +'</div>';
  var main=burnHead+'<div class="v69-mainbar" id="v69MainBar" role="img" aria-label="'+t.burnTitle+'">'
   +'<div class="v69-seg" data-share="'+fatShare.toFixed(3)+'" style="flex:0 0 '+(fatShare*100).toFixed(2)+'%;background:'+C.fat+';color:#111">'+fatInner+'</div>'
   +'<div class="v69-seg" data-share="'+carbShare.toFixed(3)+'" style="flex:0 0 '+(carbShare*100).toFixed(2)+'%;background:'+C.carb+';color:#fff">'+carbInner+'</div></div>'
-  +'<div class="v69-lbl"><span style="color:'+C.fat+'">'+t.fatBurned+(fatInner?'':' '+fatTxt)+' \u00b7 '+f0(o.fCal)+' kcal</span>'
-  +'<span style="color:'+C.carb+'">'+t.carbBurned+(carbInner?'':' '+carbTxt)+' \u00b7 '+f0(o.cCal)+' kcal</span></div>';
+  +'<div class="v69-lbl"><span style="color:'+C.fat+'">'+t.fatBurned+(fatInner?'':' '+fatTxt)+' \u00b7 '+fmtAlloc(kcalAlloc.parts[0],kcalScale)+' kcal</span>'
+  +'<span style="color:'+C.carb+'">'+t.carbBurned+(carbInner?'':' '+carbTxt)+' \u00b7 '+fmtAlloc(kcalAlloc.parts[1],kcalScale)+' kcal</span></div>';
+ window.__runproV73Display={mode:o.mode,hero:null,kcalParts:null,distTxt:distTxt,timeTxt:timeTxt};
+ var storeSegTot=o.eatenBack+o.netTaken+o.left;
+ var storeScale=storeSegTot<20?10:1;
+ /* v73 early: used 0.2 + left 349.8 = 共 350.0 (not <1 + 350 > 350).
+    Detect fractional remainder: if any part is fractional at integer
+    scale, show the whole store bar at 0.1g. */
+ var storeFrac=[o.eatenBack,o.netTaken].some(function(v){return v>0.0005&&v<1;});
+ if(storeFrac)storeScale=10;
+ var storeAlloc=allocParts([o.eatenBack,o.netTaken,o.left],storeScale);
  var storeSum=(o.mode==='live'&&o.distKm>=2&&o.range<=60)
-  ?fill(t.storeLine,{g:f0(o.left),d:rangeTxt,u:du}):fill(t.storeTotal,{g:f0(o.capacity)});
+  ?fill(t.storeLine,{g:fmtAlloc(storeAlloc.parts[2],storeScale),d:rangeTxt,u:du})
+  :fill(t.storeTotal,{g:fmtAlloc(storeAlloc.total,storeScale)});
  var store='<div class="v69-h"><span>'+t.titleB+'</span><span class="v70-sum">'+storeSum+'</span></div>'
-  +thinBar([{key:'eaten',name:t.segEaten,g:o.eatenBack,color:C.green},
+  +thinBar([{key:'eaten',name:t.segEaten,g:o.eatenBack,color:C.green,_forceScale:storeScale},
             {key:'used',name:t.segUsed,g:o.netTaken,color:C.carb},
             {key:'left',name:t.segLeft,g:o.left,color:C.gray,fg:'#A8A8AD'}]);
+ var weightScale=o.totalDrop<20?10:1;
+ var weightAlloc=allocParts([o.bodyFatG,o.glycoWaterOrg,o.sweatG],weightScale);
  var weight='<div class="v69-h"><span>'+t.weightTitle+'</span><span class="v70-sum">'
-  +fill(t.weightTotal,{g:f0(o.totalDrop)})+'</span></div>'
+  +fill(t.weightTotal,{g:fmtAlloc(weightAlloc.total,weightScale)})+'</span></div>'
   +thinBar([{key:'bodyfat',name:t.segBodyFat,g:o.bodyFatG,color:C.fat},
             {key:'carbwater',name:t.segCarbWater,g:o.glycoWaterOrg,color:C.carb},
             {key:'sweat',name:t.segSweat,g:o.sweatG,color:C.sweat,fg:'#8FC3D9'}]);
- var eat=o.mode==='live'?'':'<div class="v69-eat">'+fill(t.eatRange,{a:f0(o.eatHalfG),b:f0(o.eatAllG)})+'</div>';
- return '<div class="v68-hero" role="img" aria-label="'+heroLabel+' \u2248'+f0(o.fCal+o.cCal)+' kcal. '+t.estimateAria+'"><div class="v68-hero-label">'+heroLabel+'</div>'
-  +'<div class="v68-hero-num"><span class="v68-hero-approx" aria-hidden="true">\u2248</span><span class="v68-hero-kcal">'+f0(o.fCal+o.cCal)+'</span>'
+ window.__runproV73Display={mode:o.mode,hero:heroTxt,kcalScale:kcalScale,
+  kcalParts:kcalAlloc.parts,fatTxt:fatTxt,carbTxt:carbTxt,shareTxt:shareTxt,
+  distTxt:distTxt,timeTxt:timeTxt,storeScale:storeScale,storeParts:storeAlloc.parts,
+  storeTotal:storeAlloc.total,weightScale:weightScale,weightParts:weightAlloc.parts,
+  weightTotal:weightAlloc.total,eatAllG:o.eatAllG};
+ /* v73: no 0-0g advice; under 1g of carbs there is nothing to eat back */
+ var eat=(o.mode==='live'||o.eatAllG<1)?'':'<div class="v69-eat">'
+  +fill(t.eatRange,{a:o.eatAllG<10?f1(o.eatHalfG):f0(o.eatHalfG),
+                    b:o.eatAllG<10?f1(o.eatAllG):f0(o.eatAllG)})+'</div>';
+ return '<div class="v68-hero" role="img" aria-label="'+heroLabel+' \u2248'+heroTxt+' kcal. '+t.estimateAria+'"><div class="v68-hero-label">'+heroLabel+'</div>'
+  +'<div class="v68-hero-num"><span class="v68-hero-approx" aria-hidden="true">\u2248</span><span class="v68-hero-kcal">'+heroTxt+'</span>'
   +'<span class="v68-hero-unit">kcal</span></div>'
   +'<div class="v65-note dim">'+distTxt+' · '+timeTxt
   +(o.backfill?' · '+t.backfill:'')+'</div></div>'
@@ -17562,7 +17656,12 @@ function buildPreInput(){
  snap.forEach(function(m){var hr=num(m&&m.hr);if(hr>0){hrSum+=hr;hrN++;}});
  var planned=[];
  try{var plans=AppState.state.fuelingPlans||{};
-  Object.keys(plans).forEach(function(k){(plans[k]||[]).forEach(function(f){if(f&&!f.skipped)planned.push(f);});});
+  /* v73: only plans inside this course length, not executed/skipped/aborted
+     (tactical board shows minutes < snapshot length only) */
+  Object.keys(plans).forEach(function(k){var min=Number(k);
+   if(!Number.isFinite(min)||min<0||min>=snap.length)return;
+   (plans[k]||[]).forEach(function(f){
+    if(f&&!f.skipped&&!f.executed&&!f.aborted)planned.push(f);});});
  }catch(e){}
  var intake=intakeFromLog(planned);
  return{mode:'pre',basis:'pre',fCal:sim.fCal,cCal:sim.cCal,distKm:sim.dist,
@@ -17891,7 +17990,7 @@ function tryWrapSummary(){
 ensureEntries();tryWrapSummary();
 setInterval(function(){ensureEntries();tryWrapSummary();},1500);
 
-window.__runproV65={calc:calc,version:'v69',
+window.__runproV65={calc:calc,version:'v73',
  renderPre:function(){openOverlay('pre','api');},
  renderPost:function(){openOverlay('post','api');}};
 window.__runproV68Energy={open:openOverlay,close:closeOverlay,
@@ -17941,6 +18040,17 @@ window.__runproV71Debug=function(){
   return{seg:el.dataset.seg,color:el.dataset.color,text:el.textContent.replace(/\s+/g,' ').trim()};});
  return{layer:'v71',panelLog:panelLog.slice(),
   overlay:{open:ov.open,mode:ov.mode},mainBarSegs:segs,segLabels:labs,
+  lastCalc:lastCalc?JSON.parse(JSON.stringify(lastCalc)):null,
+  fixHits:Object.assign({},fixHits)};};
+window.__runproV73Debug=function(){
+ var labs=[].slice.call(document.querySelectorAll('#v68EnergyOverlay .v70-seglab')).map(function(el){
+  return{seg:el.dataset.seg,color:el.dataset.color,text:el.textContent.replace(/\s+/g,' ').trim()};});
+ var head=document.querySelector('#v68EnergyOverlay .v72-burnh');
+ return{layer:'v73',panelLog:panelLog.slice(),
+  overlay:{open:ov.open,mode:ov.mode},segLabels:labs,
+  burnHead:head?head.textContent.replace(/\s+/g,' ').trim():null,
+  takeLine:!!document.querySelector('#v68EnergyOverlay .v69-take'),
+  display:window.__runproV73Display||null,
   lastCalc:lastCalc?JSON.parse(JSON.stringify(lastCalc)):null,
   fixHits:Object.assign({},fixHits)};};
 window.__runproV65Calc=calc;
