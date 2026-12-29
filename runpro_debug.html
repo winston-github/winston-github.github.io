@@ -15302,7 +15302,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v73',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v74',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -15320,7 +15320,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
     try { payload.v68 = window.__runproV68Debug ? __runproV68Debug() : null; } catch (e) { payload.v68 = null; } /* v68 beat timeline + energy panel */
     try { payload.v69 = window.__runproV69Debug ? __runproV69Debug() : null; } catch (e) { payload.v69 = null; } /* v69 energy redesign */
     try { payload.v72 = window.__runproV72Debug ? __runproV72Debug() : null; } catch (e) { payload.v72 = null; } /* v72 dedup + main-bar heading */
-    try { payload.v73 = window.__runproV73Debug ? __runproV73Debug() : null; } catch (e) { payload.v73 = null; } /* v73 numeric consistency */
+    try { payload.v74 = window.__runproV74Debug ? __runproV74Debug() : null; payload.v73 = payload.v74; } catch (e) { payload.v74 = null; payload.v73 = null; } /* v74 fuel identity */
     payload.beatYieldLog = (window.__runproBeatYieldLog || []).slice();
     if (final) {
       try {
@@ -17339,17 +17339,21 @@ function calc(input){
  var shareRatio=hrRatio!==null?hrRatio:intensity;
  var glycogenShare=clamp(0.35+Math.max(0,shareRatio-0.55)*0.75,0.35,0.85);
  var grossDraw=cCal/4.1*glycogenShare;
- var left,eatenBack,netTaken,hasActualLeft=Number.isFinite(Number(gly.left))&&gly.left!==null&&gly.left!==undefined&&gly.left!=='';
- var absorbed=Math.max(0,intake-undigested); /* v73: still-absorbing is pending, not yet back in store (matches top energy %) */
- if(hasActualLeft){
-  left=clamp(num(gly.left),0,capacity);
-  eatenBack=Math.min(absorbed,Math.max(0,capacity-left));
-  netTaken=Math.max(0,capacity-left-eatenBack);
- }else{
-  left=clamp(capacity-grossDraw+absorbed,0,capacity);
-  eatenBack=Math.min(absorbed,Math.max(0,capacity-left));
-  netTaken=Math.max(0,capacity-left-eatenBack);
- }
+ var left,eatenBack,netTaken,originalLeft,excessIntake,hasActualLeft=Number.isFinite(Number(gly.left))&&gly.left!==null&&gly.left!==undefined&&gly.left!=='';
+ var absorbed=Math.max(0,intake-undigested); /* v73: still-absorbing is pending, not yet back in store */
+ if(hasActualLeft){left=clamp(num(gly.left),0,capacity);}
+ else{left=clamp(capacity-grossDraw+absorbed,0,capacity);}
+ /* v74 store identity: refilled + netUsed + originalLeft = capacity.
+    netUsed is the remaining stock deficit (capacity-left); refilled is
+    absorbed fuel now sitting in the store (capped by what was drawn);
+    originalLeft is untouched original stock, stable before/after fuel
+    is scheduled so the two screenshots reconcile (0+104+246 ->
+    90+14+246, left 246 -> 336). v73 capped eatenBack at the deficit,
+    mislabelling netUsed (14) as eaten and zeroing the used segment. */
+ netTaken=clamp(capacity-left,0,capacity);
+ eatenBack=Math.min(absorbed,grossDraw,left);
+ excessIntake=Math.max(0,absorbed-eatenBack);
+ originalLeft=Math.max(0,left-eatenBack);
  var usable=Math.max(0,left-floor);
  var drawRate=distKm>0?grossDraw/distKm:0;
  var rangeKm=drawRate>0?usable/drawRate:0;
@@ -17367,7 +17371,7 @@ function calc(input){
   fatG:fatG,carbG:carbG,fatPct:fatPct,carbPct:carbPct,
   fatGramPct:fatPct,carbGramPct:carbPct,bodyFatG:bodyFatG,
   capacity:capacity,floor:floor,glycogenShare:glycogenShare,
-  grossDraw:grossDraw,eatenBack:eatenBack,netTaken:netTaken,left:left,
+  grossDraw:grossDraw,eatenBack:eatenBack,netTaken:netTaken,left:left,originalLeft:originalLeft,absorbed:absorbed,excessIntake:excessIntake,
   undigested:undigested,intakeCarbsG:intake,waterMl:waterMl,
   usable:usable,drawRateGPerKm:drawRate,rangeKm:rangeKm,rangeMi:rangeKm/MI,
   range:unit==='imperial'?rangeKm/MI:rangeKm,
@@ -17376,11 +17380,11 @@ function calc(input){
   fatRateGPerKm:fatRateKm,carbRateGPerKm:carbRateKm,
   fatRate:fatRateKm*rateFactor,carbRate:carbRateKm*rateFactor,
   oilTbsp:fatG/14,toastSlices:carbG/14,
-  eatHalfG:carbG*0.5,eatAllG:carbG,
-  eatHalfToast:carbG*0.5/14,eatAllToast:carbG/14,
+  eatHalfG:Math.max(0,carbG-intake)*0.5,eatAllG:Math.max(0,carbG-intake),eatCovered:intake>=carbG&&carbG>=1,
+  eatHalfToast:Math.max(0,carbG-intake)*0.5/14,eatAllToast:Math.max(0,carbG-intake)/14,
   weightKg:weightKg,smm:smm,avgHr:avgHr,maxHr:maxHr,
   hasActualLeft:hasActualLeft,
-  identity:eatenBack+netTaken+left
+  identity:eatenBack+netTaken+originalLeft
  };
  lastCalc={mode:mode,basis:out.basis,
   inputs:{mode:mode,fCal:fCal,cCal:cCal,distKm:distKm,minutes:minutes,
@@ -17391,7 +17395,7 @@ function calc(input){
   outputs:{fatG:r2(fatG),carbG:r2(carbG),fatPct:r1(fatPct),carbPct:r1(carbPct),
    bodyFatG:r1(bodyFatG),capacity:r1(capacity),floor:r1(floor),
    grossDraw:r1(grossDraw),eatenBack:r1(eatenBack),netTaken:r1(netTaken),
-   left:r1(left),undigested:r1(undigested),usable:r1(usable),
+   left:r1(left),originalLeft:r1(originalLeft),absorbed:r1(absorbed),excessIntake:r1(excessIntake),undigested:r1(undigested),usable:r1(usable),
    rangeKm:r1(rangeKm),glycoWaterOrg:r1(glycoWaterOrg),
    waterLoss:r1(waterLoss),sweatG:sweatG,totalDrop:r1(totalDrop),
    fatRate:r2(out.fatRate),carbRate:r2(out.carbRate),
@@ -17430,7 +17434,7 @@ var T={
   capHalf:'想繼續減脂：吃回約一半碳水 {g} g（約 {n} 片吐司）',
   capAll:'想完全恢復：吃回全部碳水 {g} g（約 {n} 片吐司）',
   capNote:'這是跑後一餐的參考，不是醫囑；減脂看全天總量。',
-  estimateAria:'數字為模型估算，不是量測；掉重未扣喝水。',storeLine:'還剩 {g} g · 約夠跑 {d} {u}',storePre:'跑完還剩 {g} g',storePost:'還剩 {g} g',weightLine:'約少 {t} g（水 {w} · 體脂 {f}）',eatRange:'跑後吃回約 {a}–{b} g 碳水（一半到全部），看你想減脂還是完全恢復。',segEaten:'吃回來',segUsed:'用掉',segLeft:'還剩',segBodyFat:'體脂',segCarbWater:'碳水＋水',segSweat:'流汗約',storeTotal:'共 {g} g',weightTotal:'約少 {g} g',burnTitle:'燒掉的能量',fatShare:'脂肪佔 {p}%'},
+  estimateAria:'數字為模型估算，不是量測；掉重未扣喝水。',storeLine:'還剩 {g} g · 約夠跑 {d} {u}',storePre:'跑完還剩 {g} g',storePost:'還剩 {g} g',weightLine:'約少 {t} g（水 {w} · 體脂 {f}）',eatRange:'跑後再吃回約 {a}–{b} g 碳水（一半到全部{deduct}），看你想減脂還是完全恢復。',eatDeduct:'，已扣補給 {g} g',eatCovered:'已排補給 {g} g 已涵蓋這場燒掉的碳水，跑後不用再特地吃回。',storeHead:'剩 {l} / 共 {g} g',segEaten:'補回來',segUsed:'淨用掉',segLeft:'原本還剩',segBodyFat:'體脂',segCarbWater:'碳水＋水',segSweat:'流汗約',storeTotal:'共 {g} g',weightTotal:'約少 {g} g',burnTitle:'燒掉的能量',fatShare:'脂肪佔 {p}%'},
  en:{heroPre:'Expected burn',heroLive:'Burned so far',heroPost:'Total burn',tapClose:'Tap anywhere to close',
   fatCarbTitle:'Fat & carbs',weightTitle:'Weight & water',eatTitle:'Eating back',
   legendLive:'Burned so far (estimate)',
@@ -17459,7 +17463,7 @@ var T={
   capHalf:'Fat-loss goal: eat back about half the carbs, {g} g (≈{n} slices of toast)',
   capAll:'Full recovery: eat back all the carbs, {g} g (≈{n} slices of toast)',
   capNote:'A guide for your post-run meal, not medical advice; fat loss depends on your whole day.',
-  estimateAria:'Figures are model estimates, not measurements. Weight change excludes drinks.',storeLine:'{g} g left · enough for about {d} {u} more',storePre:'{g} g left after this run',storePost:'{g} g left',weightLine:'About {t} g lighter (water {w} · body fat {f})',eatRange:'Eat back about {a}–{b} g of carbs after (half to all), depending on fat-loss or full recovery.',segEaten:'Eaten back',segUsed:'Used',segLeft:'Left',segBodyFat:'Body fat',segCarbWater:'Carbs + water',segSweat:'Sweat \u2248',storeTotal:'{g} g total',weightTotal:'\u2248{g} g lighter',burnTitle:'Energy burned',fatShare:'{p}% from fat'}
+  estimateAria:'Figures are model estimates, not measurements. Weight change excludes drinks.',storeLine:'{g} g left · enough for about {d} {u} more',storePre:'{g} g left after this run',storePost:'{g} g left',weightLine:'About {t} g lighter (water {w} · body fat {f})',eatRange:'Eat back about {a}–{b} g more carbs after (half to all{deduct}), depending on fat-loss or full recovery.',eatDeduct:', {g} g of fuel already counted',eatCovered:'Planned fuel ({g} g) already covers the carbs burned; no extra eat-back needed.',storeHead:'{l} / {g} g left',segEaten:'Refilled',segUsed:'Net used',segLeft:'Original left',segBodyFat:'Body fat',segCarbWater:'Carbs + water',segSweat:'Sweat \u2248',storeTotal:'{g} g total',weightTotal:'\u2248{g} g lighter',burnTitle:'Energy burned',fatShare:'{p}% from fat'}
 };
 function fill(str,map){return str.replace(/\{(\w+)\}/g,function(m,k){return map[k]!==undefined?map[k]:m;});}
 function f0(v){return Math.round(num(v)).toLocaleString('en-US');}
@@ -17518,7 +17522,7 @@ function thinBar(segs){
  var scale=segs[0]&&segs[0]._forceScale?segs[0]._forceScale:(tot<20?10:1);
  var alloc=allocParts(segs.map(function(sg){return sg.g;}),scale);
  segs.forEach(function(sg,i){sg._disp=alloc.parts[i];sg._scale=scale;});
- var aria=segs.filter(function(sg){return num(sg.g)>0.0005;}).map(function(sg){
+ var aria=segs.filter(function(sg){return sg._forceShow||num(sg.g)>0.0005;}).map(function(sg){
   return sg.name+' '+fmtSegGram(sg._disp,scale,sg.g);}).join(', ');
  return '<div class="v69-thin" role="img" aria-label="'+aria+'">'+segs.map(function(sg){
   var w=tot>0?Math.max(0,num(sg.g))/tot*100:0;
@@ -17527,7 +17531,7 @@ function thinBar(segs){
 }
 var v70LabelHit=false;
 function segLabels(segs){
- var vis=segs.filter(function(sg){return num(sg.g)>0.0005;});
+ var vis=segs.filter(function(sg){return sg._forceShow||num(sg.g)>0.0005;}); /* v74 three segments never disappear */
  if(!vis.length)return '';
  if(!v70LabelHit){v70LabelHit=true;hit('v70-seg-labels');}
  hit('v73-seg-alloc');
@@ -17588,37 +17592,45 @@ function renderHTML(o){
   +'<div class="v69-lbl"><span style="color:'+C.fat+'">'+t.fatBurned+(fatInner?'':' '+fatTxt)+' \u00b7 '+fmtAlloc(kcalAlloc.parts[0],kcalScale)+' kcal</span>'
   +'<span style="color:'+C.carb+'">'+t.carbBurned+(carbInner?'':' '+carbTxt)+' \u00b7 '+fmtAlloc(kcalAlloc.parts[1],kcalScale)+' kcal</span></div>';
  window.__runproV73Display={mode:o.mode,hero:null,kcalParts:null,distTxt:distTxt,timeTxt:timeTxt};
- var storeSegTot=o.eatenBack+o.netTaken+o.left;
+ var storeSegTot=o.eatenBack+o.netTaken+o.originalLeft; /* v74 identity = capacity */
  var storeScale=storeSegTot<20?10:1;
  /* v73 early: used 0.2 + left 349.8 = 共 350.0 (not <1 + 350 > 350).
     Detect fractional remainder: if any part is fractional at integer
     scale, show the whole store bar at 0.1g. */
- var storeFrac=[o.eatenBack,o.netTaken].some(function(v){return v>0.0005&&v<1;});
+ var storeFrac=[o.eatenBack,o.netTaken,o.originalLeft].some(function(v){return v>0.0005&&v<1;});
  if(storeFrac)storeScale=10;
- var storeAlloc=allocParts([o.eatenBack,o.netTaken,o.left],storeScale);
+ var storeAlloc=allocParts([o.eatenBack,o.netTaken,o.originalLeft],storeScale);
+ var leftDisp=storeAlloc.parts[0]+storeAlloc.parts[2]; /* refilled + original = current left */
  var storeSum=(o.mode==='live'&&o.distKm>=2&&o.range<=60)
-  ?fill(t.storeLine,{g:fmtAlloc(storeAlloc.parts[2],storeScale),d:rangeTxt,u:du})
-  :fill(t.storeTotal,{g:fmtAlloc(storeAlloc.total,storeScale)});
+  ?fill(t.storeLine,{g:fmtAlloc(leftDisp,storeScale),d:rangeTxt,u:du})
+  :fill(t.storeHead,{l:fmtAlloc(leftDisp,storeScale),g:fmtAlloc(storeAlloc.total,storeScale)});
  var store='<div class="v69-h"><span>'+t.titleB+'</span><span class="v70-sum">'+storeSum+'</span></div>'
-  +thinBar([{key:'eaten',name:t.segEaten,g:o.eatenBack,color:C.green,_forceScale:storeScale},
-            {key:'used',name:t.segUsed,g:o.netTaken,color:C.carb},
-            {key:'left',name:t.segLeft,g:o.left,color:C.gray,fg:'#A8A8AD'}]);
+  +thinBar([{key:'eaten',name:t.segEaten,g:o.eatenBack,color:C.green,_forceScale:storeScale,_forceShow:true},
+            {key:'used',name:t.segUsed,g:o.netTaken,color:C.carb,_forceShow:true},
+            {key:'left',name:t.segLeft,g:o.originalLeft,color:C.gray,fg:'#A8A8AD',_forceShow:true}]);
  var weightScale=o.totalDrop<20?10:1;
  var weightAlloc=allocParts([o.bodyFatG,o.glycoWaterOrg,o.sweatG],weightScale);
  var weight='<div class="v69-h"><span>'+t.weightTitle+'</span><span class="v70-sum">'
   +fill(t.weightTotal,{g:fmtAlloc(weightAlloc.total,weightScale)})+'</span></div>'
-  +thinBar([{key:'bodyfat',name:t.segBodyFat,g:o.bodyFatG,color:C.fat},
-            {key:'carbwater',name:t.segCarbWater,g:o.glycoWaterOrg,color:C.carb},
-            {key:'sweat',name:t.segSweat,g:o.sweatG,color:C.sweat,fg:'#8FC3D9'}]);
+  +thinBar([{key:'bodyfat',name:t.segBodyFat,g:o.bodyFatG,color:C.fat,_forceShow:true},
+            {key:'carbwater',name:t.segCarbWater,g:o.glycoWaterOrg,color:C.carb,_forceShow:true},
+            {key:'sweat',name:t.segSweat,g:o.sweatG,color:C.sweat,fg:'#8FC3D9',_forceShow:true}]);
  window.__runproV73Display={mode:o.mode,hero:heroTxt,kcalScale:kcalScale,
   kcalParts:kcalAlloc.parts,fatTxt:fatTxt,carbTxt:carbTxt,shareTxt:shareTxt,
   distTxt:distTxt,timeTxt:timeTxt,storeScale:storeScale,storeParts:storeAlloc.parts,
   storeTotal:storeAlloc.total,weightScale:weightScale,weightParts:weightAlloc.parts,
-  weightTotal:weightAlloc.total,eatAllG:o.eatAllG};
- /* v73: no 0-0g advice; under 1g of carbs there is nothing to eat back */
- var eat=(o.mode==='live'||o.eatAllG<1)?'':'<div class="v69-eat">'
-  +fill(t.eatRange,{a:o.eatAllG<10?f1(o.eatHalfG):f0(o.eatHalfG),
-                    b:o.eatAllG<10?f1(o.eatAllG):f0(o.eatAllG)})+'</div>';
+  weightTotal:weightAlloc.total,eatAllG:o.eatAllG,leftDisp:leftDisp,intakeCarbsG:o.intakeCarbsG,absorbed:o.absorbed,excessIntake:o.excessIntake,originalLeft:o.originalLeft};
+ window.__runproV74Display=window.__runproV73Display;hit('v74-store-identity');
+ /* v73: no 0-0g advice */
+ var eat='';
+ if(o.mode!=='live'&&o.eatCovered){
+  eat='<div class="v69-eat">'+fill(t.eatCovered,{g:f0(o.intakeCarbsG)})+'</div>';hit('v74-eat-covered');
+ }else if(o.mode!=='live'&&o.eatAllG>=1){
+  eat='<div class="v69-eat">'+fill(t.eatRange,{
+   a:o.eatAllG<10?f1(o.eatHalfG):f0(o.eatHalfG),
+   b:o.eatAllG<10?f1(o.eatAllG):f0(o.eatAllG),
+   deduct:o.intakeCarbsG>=1?fill(t.eatDeduct,{g:f0(o.intakeCarbsG)}):''})+'</div>';
+ }
  return '<div class="v68-hero" role="img" aria-label="'+heroLabel+' \u2248'+heroTxt+' kcal. '+t.estimateAria+'"><div class="v68-hero-label">'+heroLabel+'</div>'
   +'<div class="v68-hero-num"><span class="v68-hero-approx" aria-hidden="true">\u2248</span><span class="v68-hero-kcal">'+heroTxt+'</span>'
   +'<span class="v68-hero-unit">kcal</span></div>'
@@ -18042,17 +18054,18 @@ window.__runproV71Debug=function(){
   overlay:{open:ov.open,mode:ov.mode},mainBarSegs:segs,segLabels:labs,
   lastCalc:lastCalc?JSON.parse(JSON.stringify(lastCalc)):null,
   fixHits:Object.assign({},fixHits)};};
-window.__runproV73Debug=function(){
+window.__runproV74Debug=function(){
  var labs=[].slice.call(document.querySelectorAll('#v68EnergyOverlay .v70-seglab')).map(function(el){
   return{seg:el.dataset.seg,color:el.dataset.color,text:el.textContent.replace(/\s+/g,' ').trim()};});
  var head=document.querySelector('#v68EnergyOverlay .v72-burnh');
- return{layer:'v73',panelLog:panelLog.slice(),
+ return{layer:'v74',panelLog:panelLog.slice(),
   overlay:{open:ov.open,mode:ov.mode},segLabels:labs,
   burnHead:head?head.textContent.replace(/\s+/g,' ').trim():null,
   takeLine:!!document.querySelector('#v68EnergyOverlay .v69-take'),
   display:window.__runproV73Display||null,
   lastCalc:lastCalc?JSON.parse(JSON.stringify(lastCalc)):null,
   fixHits:Object.assign({},fixHits)};};
+window.__runproV73Debug=window.__runproV74Debug;
 window.__runproV65Calc=calc;
 window.__runproV65Debug=function(){
  return{layer:'v65',
