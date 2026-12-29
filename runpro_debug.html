@@ -1955,11 +1955,17 @@ try{
    if(JSON.stringify(nhw)!==JSON.stringify(s.hw||null)){s.hw=nhw;changed=true;V.repairs.push('hw-defaults');}
    var ps=(s.profiles&&typeof s.profiles==='object')?s.profiles:{};
    var keys=Object.keys(ps);
-   if(keys.length&&!ps[s.activeP]){s.activeP=keys[0];changed=true;V.repairs.push('activeP-repoint');}
+   if(keys.length&&!Object.prototype.hasOwnProperty.call(ps,s.activeP)){s.activeP=keys[0];changed=true;V.repairs.push('activeP-repoint');} /* v67 proto */
    keys.forEach(function(k){var p=ps[k];if(!p||typeof p!=='object')return;
-     if(!CATS[p.lastCat]){p.lastCat='FAT_BURN';changed=true;V.repairs.push('lastCat-reset');}
+     if(!Object.prototype.hasOwnProperty.call(CATS,p.lastCat)){p.lastCat='FAT_BURN';changed=true;V.repairs.push('lastCat-reset');} /* v67 proto */
      var prog=Number(p.lastProg);
      if(!Number.isInteger(prog)||prog<0||prog>43){p.lastProg=CATS[p.lastCat][0];changed=true;V.repairs.push('lastProg-reset');}
+     /* v67 proto: whitelist lang/unit/style (style list mirrors TTS_STYLES) */
+     if(p.lang!=='zh'&&p.lang!=='en'){p.lang='zh';changed=true;V.repairs.push('lang-reset');}
+     if(p.unit!=='metric'&&p.unit!=='imperial'){p.unit='metric';changed=true;V.repairs.push('unit-reset');}
+     var STYLES=['default','deepCommand','gentleCare','professionalCalm','brightEnergy','friendlyNatural','shyAdmiration','tsundereFirm','seriousWarning','playfulTease','soothingWhisper'];
+     if(STYLES.indexOf(p.ttsStyle)<0){p.ttsStyle='default';changed=true;V.repairs.push('ttsStyle-reset');}
+     if(p.runAudio&&typeof p.runAudio==='object'){['fixed','lastFinish'].forEach(function(gk){var g=p.runAudio[gk];if(g&&typeof g==='object'&&STYLES.indexOf(g.style)<0){g.style='default';changed=true;V.repairs.push('runAudioStyle-reset');}});}
      var tt=num(p.tTime,30);var ct=Math.min(1800,Math.max(10,tt));
      if(ct!==p.tTime){p.tTime=ct;changed=true;V.repairs.push('tTime-clamp');}
      var tk=num(p.tKm,5);var ck=Math.min(500,Math.max(0.1,tk));
@@ -2146,7 +2152,7 @@ const TTS_STYLES = {
    by Liu's ruling; all other truncation guards stay untouched. */
 const V66_RATE_MIN = .5, V66_RATE_MAX = 2;
 function resolveVoiceParams(styleId, rawRate) {
-    let id = (typeof styleId === 'string' && TTS_STYLES[styleId]) ? styleId : 'default';
+    let id = (typeof styleId === 'string' && Object.prototype.hasOwnProperty.call(TTS_STYLES, styleId)) ? styleId : 'default'; /* v67 proto */
     let style = TTS_STYLES[id];
     let r = Number(rawRate), clamped = false;
     if (!Number.isFinite(r)) r = (style.rate == null ? 1 : style.rate);
@@ -2157,6 +2163,7 @@ function resolveVoiceParams(styleId, rawRate) {
     return { styleId: id, rate: r, pitch, volume, rateClamped: clamped };
 }
 window.__runproV66Resolve = resolveVoiceParams;
+window.__runproV67Resolve = resolveVoiceParams; /* v67 */
 window.__runproV66PreviewLog = window.__runproV66PreviewLog || [];
 function v66PreviewLog(entry) {
     try {
@@ -2177,10 +2184,11 @@ function v66PreviewLog(entry) {
 }
 window.__runproV66LogPreview = v66PreviewLog;
 window.__runproV66Debug = function () {
-    return { layer: 'v66',
+    return { layer: 'v67', /* v67 */
         previewGen: (typeof VoiceApp !== 'undefined' ? VoiceApp._previewGen : null),
         previewLog: (window.__runproV66PreviewLog || []).slice() };
 };
+window.__runproV67Debug = window.__runproV66Debug; /* v67 */
 const TTSVoiceUtil = {
     all:[], ready:false,
     isZh(v){let lang=(v.lang||'').toLowerCase().replace(/_/g,'-'),meta=`${v.name||''} ${v.voiceURI||''}`.toLowerCase(),codes=['zh','cmn','yue','wuu','nan','hak','hsn','gan','cjy','lzh'],hints=['chinese','mandarin','cantonese','中文','國語','国语','普通話','普通话','華語','华语','粵語','粤语','台灣','台湾','香港','澳門','澳门','singapore','tingting','huihui','yaoyao','kangkang','xiaoxiao','xiaoyi','xiaomo','yunxi','yunyang','yunxia','yunfeng','yunhao','yunze','yunjian','xiaobei','xiaoni','xiaohan','xiaorui','xiaoshuang','xiaoqiu','xiaoyan','xiaozhen','xiaochen','meijia','yun-jhe','sin-ji','hiu-gaai','hiu-maan'];return codes.some(c=>lang===c||lang.startsWith(c+'-'))||hints.some(h=>meta.includes(h))},
@@ -3360,7 +3368,7 @@ class PhysioEngine {
             age: Math.max(15, m.age ?? 40), gender: m.gender ?? 'M',
             name:m.name??'Runner',unit:m.unit??'metric',
             weight:m.weight??m.wKG??null,height:m.height??m.hCm??null,inseam:m.inseam??m.insCm??null,smm:m.smm??null,bf:m.bf??null,ecw:m.ecw??null,customRHR:m.customRHR??null,customMHR:m.customMHR??null,customVO2:m.customVO2??null,
-            lang:m.lang??'zh',voiceOn:m.voiceOn??true,voiceZh:m.voiceZh??'',voiceEn:m.voiceEn??'',ttsStyle:m.ttsStyle??'default',ttsRate:(()=>{let r=Number(m.ttsRate);if(!Number.isFinite(r))return 1;r=Utils.clamp(r,.5,2);/* v66 legacy default 1.08 was never a user choice (v48) */if((!m.ttsStyle||m.ttsStyle==='default')&&r===1.08)return 1;return r;})(),
+            lang:m.lang??'zh',voiceOn:m.voiceOn??true,voiceZh:m.voiceZh??'',voiceEn:m.voiceEn??'',ttsStyle:(Object.prototype.hasOwnProperty.call(TTS_STYLES,m.ttsStyle)?m.ttsStyle:'default') /* v67 proto */,ttsRate:(()=>{let r=Number(m.ttsRate);if(!Number.isFinite(r))return 1;r=Utils.clamp(r,.5,2);/* v66 legacy default 1.08 was never a user choice (v48) */if((!m.ttsStyle||m.ttsStyle==='default')&&r===1.08)return 1;return r;})(),
 
             gaitOn:true,gaitUiState:[1,2,3,4].includes(Number(m.gaitUiState))?Number(m.gaitUiState):(pBeatOn?4:(pStepOn?3:2)),stepOn:pStepOn,beatOn:pBeatOn,cadenceOffsetPct:[-.04,-.02,0,.02,.04].includes(Number(m.cadenceOffsetPct))?Number(m.cadenceOffsetPct):0,
             lastProg: m.lastProg ?? 0, lastCat: m.lastCat ?? 'FAT_BURN',
@@ -3407,7 +3415,7 @@ class PhysioEngine {
     }
 
     static getHardcodedState(pid, pct) {
-        let prog = HARDCODED_PROGS[pid];
+        let prog = Object.prototype.hasOwnProperty.call(HARDCODED_PROGS,pid) ? HARDCODED_PROGS[pid] : null; /* v67 proto */
         if (!prog) return { s: 4.0, i: 0};
         for (let i = 0; i < prog.length; i++) { if (pct <= prog[i][0] + 0.001) return { s: prog[i][1], i: prog[i][2] }; }
         return { s: prog[prog.length-1][1], i: prog[prog.length-1][2] };
@@ -3424,7 +3432,7 @@ class PhysioEngine {
     }
     static recommendPhaseTargets(raw,hw){
         let p={...raw},pid=Number(p.lastProg)||0,minS=Number(hw?.minSpd)>.09?Number(hw.minSpd):.8,maxS=Math.max(minS,Number(hw?.maxSpd)||20),minI=Number.isFinite(Number(hw?.minInc))?Number(hw.minInc):0,maxI=Math.max(minI,Number(hw?.maxInc)||15),step=Number(p.incStep)||.5,mainS=0,mainI=0;
-        let fixed=HARDCODED_PROGS[pid];
+        let fixed=Object.prototype.hasOwnProperty.call(HARDCODED_PROGS,pid)?HARDCODED_PROGS[pid]:null; /* v67 proto */
         if(fixed&&fixed.length){let core=fixed.filter(x=>x[0]>=12&&x[0]<=88);if(!core.length)core=fixed;mainS=core.reduce((a,x)=>a+Number(x[1]||0),0)/core.length;mainI=core.reduce((a,x)=>a+Number(x[2]||0),0)/core.length;}
         else {let speedFrac={0:.52,1:.60,2:.48,3:.58,4:.67,5:.62,6:.48,7:.70,8:.76,9:.69,10:.72,25:.36,26:.46,27:.56,28:.66,29:.52,30:.54}[pid]??.55,incFrac={5:.45,6:.62,10:.42}[pid]??.08;mainS=(Number(p.minSpd)||2)+(Math.max(Number(p.maxSpd)||16,Number(p.minSpd)||2)-(Number(p.minSpd)||2))*speedFrac;mainI=(Number(p.mnInc)||0)+(Math.max(Number(p.mxInc)||15,Number(p.mnInc)||0)-(Number(p.mnInc)||0))*incFrac;}
         let vigorous=[4,7,8,9,10].includes(pid),hill=[5,6,10,11,12,15,17,19,23,24,29,30].includes(pid),walk=[11,12,13,15,17,20].includes(pid),ultra=[21,22,23,24].includes(pid);
@@ -4615,7 +4623,7 @@ class VoicePlayer {
         let incPart = !incChanged ? dStr.inc_same : (nextM.inc > curM.inc ? dStr.inc_up.replace('{v}', iVal) : dStr.inc_down.replace('{v}', iVal));
         return lang === 'zh' ? `${incPart}，${spdPart}` : `${incPart}. ${spdPart}`;
     }
-    _rank(category) { return { emergency: 0, control: 1, probe: 1, 'preview-tts': 1, warning: 2, preview: 3, encourage: 4, fuel: 5, suggestion: 6 }[category] ?? 6; }
+    _rank(category) { const R={ emergency: 0, control: 1, probe: 1, 'preview-tts': 1, warning: 2, preview: 3, encourage: 4, fuel: 5, suggestion: 6 }; return Object.prototype.hasOwnProperty.call(R,category) ? R[category] : 6; } /* v67 proto */
     classify(pri, cb, opts) { /* v57 C-04: single classification truth, outer gate reuses this */
         opts = opts || {};
         let category = opts.category || (pri === 3 && this._v33Encourage ? 'encourage'
@@ -5818,7 +5826,7 @@ const DB = {
     }
 };
 
-const LegacyMigration={running:null,run(){if(this.running)return this.running;this.running=Promise.resolve().then(()=>{let added=0;try{for(let i=0;i<localStorage.length;i++){let k=localStorage.key(i);if(!k||k==='pro_treadmill_v63'||!/^(?:pro_treadmill|protreadmill|treadmill_state|runpro_state)/i.test(k))continue;try{let q=JSON.parse(localStorage.getItem(k)||'null'),ps=q?.profiles||q?.runners;if(ps)for(let [n,r] of Object.entries(ps)){if(!AppState.state.profiles[n]){AppState.state.profiles[n]=PhysioEngine.sanitize({...r,name:n});added++;}}}catch(_e){}}if(added)window.App?.saveData?.();}catch(_e){}return{profiles:added,records:0,databases:0};}).catch(()=>({profiles:0,records:0,databases:0})).finally(()=>this.running=null);return this.running;}};
+const LegacyMigration={running:null,run(){if(this.running)return this.running;this.running=Promise.resolve().then(()=>{let added=0;try{for(let i=0;i<localStorage.length;i++){let k=localStorage.key(i);if(!k||k==='pro_treadmill_v63'||!/^(?:pro_treadmill|protreadmill|treadmill_state|runpro_state)/i.test(k))continue;try{let q=JSON.parse(localStorage.getItem(k)||'null'),ps=q?.profiles||q?.runners;if(ps)for(let [n,r] of Object.entries(ps)){if(!Object.prototype.hasOwnProperty.call(AppState.state.profiles,n)){Object.defineProperty(AppState.state.profiles,n,{value:PhysioEngine.sanitize({...r,name:n}),enumerable:true,writable:true,configurable:true});added++;} /* v67 proto */}}catch(_e){}}if(added)window.App?.saveData?.();}catch(_e){}return{profiles:added,records:0,databases:0};}).catch(()=>({profiles:0,records:0,databases:0})).finally(()=>this.running=null);return this.running;}};
 
 let BgWorker;
 try { const workerCode = `let t=null, l=0, r=false; self.onmessage=e=>{ if(e.data==='START'){ if(!r){r=true; l=performance.now(); t=setInterval(()=>{ let n=performance.now(); self.postMessage({dt: n-l}); l=n; }, 1000);} } else if(e.data==='STOP'){ r=false; clearInterval(t); } };`; BgWorker = new Worker(URL.createObjectURL(new Blob([workerCode], {type: 'application/javascript'}))); }
@@ -6128,7 +6136,7 @@ class AppController {
             }
 
             let p = AppState.state.profiles[AppState.state.activeP];
-            if (!PROG_CATEGORIES[p.lastCat]) { p.lastCat = 'FAT_BURN'; p.lastProg = PROG_CATEGORIES['FAT_BURN'][0]; }
+            if (!Object.prototype.hasOwnProperty.call(PROG_CATEGORIES,p.lastCat)) { /* v67 proto */ p.lastCat = 'FAT_BURN'; p.lastProg = PROG_CATEGORIES['FAT_BURN'][0]; }
 
             this.setupSubscribers();
 
@@ -6208,7 +6216,7 @@ class AppController {
     }
 
     updateI18n() {
-        let p = AppState.state.profiles[AppState.state.activeP]; let d = i18n[p.lang] || i18n['zh']; let isMet = p.unit !== 'imperial';
+        let p = AppState.state.profiles[AppState.state.activeP]; let d = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */; let isMet = p.unit !== 'imperial';
         document.getElementById('htmlRoot').lang = p.lang === 'zh' ? 'zh-TW' : 'en';
         document.getElementById('runPwrLabel').textContent=d.adv_pwr; document.getElementById('runGapLabel').textContent=d.adv_gap;
         document.querySelectorAll('[data-i18n]').forEach(el => {
@@ -6289,7 +6297,7 @@ class AppController {
                 if (overlay) overlay.classList.remove('show');
                 this.charts.drawAll(); this.updateStatsBlock('rAct', AppState.state.accumMs, true);
                 this.persistRun();try{let pNow=AppState.state.profiles[AppState.state.activeP],cm=this.getCadenceModel(RunAcc.curSpd,RunAcc.curInc,pNow);RunAcc.lastGaitBPM=cm.target;this.refreshCadenceOverlay(cm);if(this.getFabState(pNow)===4){AudioApp.updateBPM(cm.target);AudioApp.nextNoteTime=AudioApp.ctx?AudioApp.ctx.currentTime+.08:0;AudioApp.gunFired=false;}}catch(e){console.warn('Cadence catch-up isolated:',e);}
-                let p = AppState.state.profiles[AppState.state.activeP]; let dStr = i18n[p.lang] || i18n['zh'];
+                let p = AppState.state.profiles[AppState.state.activeP]; let dStr = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;
                 VoiceApp.speakText(dStr.msg_jarvis, 3, p.lang==='zh'?'zh-TW':'en-US');
             }
         };
@@ -6417,12 +6425,12 @@ class AppController {
             if(AppState.state.isDraggingFuel) return; // Mutex
 
             const t = e.target.closest('[data-action]'); if (!t) return; const a = t.dataset.action;
-            let p = AppState.state.profiles[AppState.state.activeP]; let isMet = p.unit !== 'imperial'; let dStr = i18n[p.lang] || i18n['zh'];
+            let p = AppState.state.profiles[AppState.state.activeP]; let isMet = p.unit !== 'imperial'; let dStr = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;
 
             if(a === 'tab-settings') { AppState.state.activeTab = 'settings'; this.charts.teardown(); }
             else if(a === 'tab-matrix') { AppState.state.activeTab = 'matrix'; this.charts.teardown(); this.scrollToRow(); }
             else if(a === 'select-cat') {
-                let cat = t.dataset.cat; if(!PROG_CATEGORIES[cat]) return;
+                let cat = t.dataset.cat; if(!Object.prototype.hasOwnProperty.call(PROG_CATEGORIES,cat)) return; /* v67 proto */
                 if(cat === p.lastCat) { /* v61 A-09: re-tapping the selected
                     category must not swap the programme under the runner */
                     NotificationManager.show(p.lang==='zh'?'已經是這個分類，課表不變':'Already this category — workout unchanged', false);
@@ -6627,7 +6635,7 @@ class AppController {
                 let tRef = null; let speed = 300; let firedByRepeat = false; let isUp = actionName.includes('-up') || actionName.includes('-plus'); let isSpd = actionName.includes('spd');
                 const exec = () => {
                     if (AppState.state.isDraggingFuel || (AppState.state.runStatus === 'STOPPED' && actionName.includes('btn-'))) return;
-                    let p = AppState.state.profiles[AppState.state.activeP]; let isMet = p.unit !== 'imperial'; let dStr=i18n[p.lang]||i18n.zh;
+                    let p = AppState.state.profiles[AppState.state.activeP]; let isMet = p.unit !== 'imperial'; let dStr=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;
                     VoiceApp.dropQueued(); /* v34: never cut the speaking sentence */
                     firedByRepeat = true;
                     if(navigator.vibrate) navigator.vibrate(10);
@@ -6668,7 +6676,7 @@ class AppController {
                     let _r = __runproV64RightCircle('fab-right');
                     if (_r && _r.ok) { v64Handled = true; restoreLatch = 0;
                         let _p = AppState.state.profiles[AppState.state.activeP];
-                        let _d = i18n[_p.lang] || i18n['zh'];
+                        let _d = (Object.prototype.hasOwnProperty.call(i18n,_p.lang)?i18n[_p.lang]:i18n.zh) /* v67 proto */;
                         NotificationManager.show(_r.pending ? _d.mq_beat_force_pending : (_r.decision === 'force-off' ? _d.mq_beat_off : _d.mq_beat_force), false);
                     }
                 }
@@ -6694,7 +6702,7 @@ class AppController {
                 restoreLatch = 0;
                 if(!isLongPress && AppState.state.runStatus === 'RUNNING' && AppState.state.fabMode !== 'VOICE_SELECT') { try { window.__runproV16IntentionalAt = Date.now(); } catch(_e) {} } /* v16 healthy cycle is a user choice; verify must not resurrect beat */
                 if(!isLongPress) {
-                    let p = AppState.state.profiles[AppState.state.activeP]; let dStr = i18n[p.lang] || i18n['zh'];
+                    let p = AppState.state.profiles[AppState.state.activeP]; let dStr = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;
                     if (AppState.state.fabMode === 'VOICE_SELECT') {
                         let currentLang = p.lang || 'zh';
                         if (side === 'left') { p.lang = currentLang === 'zh' ? 'en' : 'zh'; NotificationManager.show(p.lang === 'zh' ? dStr.msg_voice_to_zh : dStr.msg_voice_to_en, false); }
@@ -6740,7 +6748,7 @@ class AppController {
             this.charts.teardown(); history.pushState(null, null, location.href); /* v48: no empty unlock utterance */
 
             if (AppState.state.runStatus === 'RUNNING' || AppState.state.runStatus === 'PRE_FLIGHT') return;
-            let p = AppState.state.profiles[AppState.state.activeP]; let dStr = i18n[p.lang] || i18n['zh']; let isMet = p.unit !== 'imperial';
+            let p = AppState.state.profiles[AppState.state.activeP]; let dStr = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */; let isMet = p.unit !== 'imperial';
             this.setFabMode('NORMAL');
 
             if (AppState.state.runStatus === 'PAUSED') {
@@ -6826,7 +6834,7 @@ class AppController {
         });
 
         document.getElementById('rmVoiceSelect').addEventListener('change',e=>{let p=AppState.state.profiles[AppState.state.activeP],lang=document.querySelector('#segLang .seg-btn.active')?.dataset.val||p.lang;if(lang==='zh')p.voiceZh=e.target.value;else p.voiceEn=e.target.value;clearTimeout(this.saveDebounceTimer);this.flushProfileData();this.previewTtsPreference(80,'voice');}); /* v66 voice adjustment previews */
-        document.getElementById('rmStyleSelect').addEventListener('change',e=>{let _r=window.__runproV56StyleRate&&__runproV56StyleRate('style',e.target.value);if(_r===true){this.previewTtsPreference(80,'style');return;}if(_r==='grey')return;let p=AppState.state.profiles[AppState.state.activeP],style=TTS_STYLES[e.target.value||'default']||TTS_STYLES.default,rate=style.rate==null?1:style.rate,slider=document.getElementById('rmRateSlider'),out=document.getElementById('rmRateValue');p.ttsStyle=e.target.value||'default';p.ttsRate=rate;slider.value=rate.toFixed(2);out.textContent=`${rate.toFixed(2)}x`;clearTimeout(this.saveDebounceTimer);this.flushProfileData();this.previewTtsPreference(80,'style');}); /* v66 */
+        document.getElementById('rmStyleSelect').addEventListener('change',e=>{let _r=window.__runproV56StyleRate&&__runproV56StyleRate('style',e.target.value);if(_r===true){this.previewTtsPreference(80,'style');return;}if(_r==='grey')return;let p=AppState.state.profiles[AppState.state.activeP],style=Object.prototype.hasOwnProperty.call(TTS_STYLES,e.target.value)?TTS_STYLES[e.target.value]:TTS_STYLES.default,rate=style.rate==null?1:style.rate,slider=document.getElementById('rmRateSlider'),out=document.getElementById('rmRateValue');p.ttsStyle=Object.prototype.hasOwnProperty.call(TTS_STYLES,e.target.value)?e.target.value:'default'; /* v67 proto */p.ttsRate=rate;slider.value=rate.toFixed(2);out.textContent=`${rate.toFixed(2)}x`;clearTimeout(this.saveDebounceTimer);this.flushProfileData();this.previewTtsPreference(80,'style');}); /* v66 */
         document.getElementById('rmRateSlider').addEventListener('input',e=>{let _r=window.__runproV56StyleRate&&__runproV56StyleRate('rate',e.target.value);if(_r===true){this.previewTtsPreference(250,'rate');return;}if(_r==='grey')return;let rate=Utils.clamp(parseFloat(e.target.value)||1,.5,2),p=AppState.state.profiles[AppState.state.activeP];p.ttsRate=rate;document.getElementById('rmRateValue').textContent=`${rate.toFixed(2)}x`;this.saveData();this.previewTtsPreference(250,'rate');}); /* v66 */
         document.getElementById('histRunnerSelect').addEventListener('change', e => { const name=e.target.value; if(!name||!AppState.state.profiles[name]||name===AppState.state.activeP)return; clearTimeout(this.saveDebounceTimer); this.flushProfileData(); VoiceApp.clear(); this.charts.teardown(); AppState.state.activeP=name; this.saveData(); this.updateI18n(); this.syncDialsToProfile(); this.updateUIDataOnly(); this.recalc(true); this.renderRunnerSelector(); this.populateRunnerForm(AppState.state.profiles[name]); this.refreshRunnerInsightPanel(); this.updatePhaseAllocationUI(); this.refreshPhaseAutoUI(); this.openHistory({migrate:false}); });
         BgWorker.onmessage = e => { if (AppState.state.runStatus === 'RUNNING') { this.logicTick(e.data.dt); } };
@@ -6873,20 +6881,20 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     refreshVoicePreferenceUI(profile=null,langOverride=null) {
         let p=profile||AppState.state.profiles[AppState.state.activeP]||{},lang=langOverride||document.querySelector('#segLang .seg-btn.active')?.dataset.val||p.lang||'zh';
         let select=document.getElementById('rmVoiceSelect'),styleSel=document.getElementById('rmStyleSelect');if(!select||!styleSel)return;
-        let d=i18n[lang]||i18n.zh,current=lang==='zh'?(p.voiceZh||''):(p.voiceEn||'');select.innerHTML='';select.add(new Option(d.opt_default||'(Default)',''));
+        let d=(Object.prototype.hasOwnProperty.call(i18n,lang)?i18n[lang]:i18n.zh) /* v67 proto */,current=lang==='zh'?(p.voiceZh||''):(p.voiceEn||'');select.innerHTML='';select.add(new Option(d.opt_default||'(Default)',''));
         TTSVoiceUtil.list(lang).forEach(v=>select.add(new Option(`${v.name} (${v.lang})${v.localService?' • Local':''}`,v.name)));
         select.value=current&&Array.from(select.options).some(o=>o.value===current)?current:'';
-        styleSel.innerHTML='';Object.entries(TTS_STYLES).forEach(([id,x])=>styleSel.add(new Option(lang==='zh'?x.zh:x.en,id)));styleSel.value=TTS_STYLES[p.ttsStyle]?p.ttsStyle:'default';let rate=document.getElementById('rmRateSlider'),rateOut=document.getElementById('rmRateValue'),style=TTS_STYLES[styleSel.value]||TTS_STYLES.default,effective=Number.isFinite(Number(p.ttsRate))?Number(p.ttsRate):(style.rate==null?1:style.rate);if(rate)rate.value=Utils.clamp(effective,.5,2).toFixed(2);if(rateOut)rateOut.textContent=`${Number(rate?.value||effective).toFixed(2)}x`;
+        styleSel.innerHTML='';Object.entries(TTS_STYLES).forEach(([id,x])=>styleSel.add(new Option(lang==='zh'?x.zh:x.en,id)));styleSel.value=Object.prototype.hasOwnProperty.call(TTS_STYLES,p.ttsStyle)?p.ttsStyle:'default'; /* v67 proto */let rate=document.getElementById('rmRateSlider'),rateOut=document.getElementById('rmRateValue'),style=Object.prototype.hasOwnProperty.call(TTS_STYLES,styleSel.value)?TTS_STYLES[styleSel.value]:TTS_STYLES.default,effective=Number.isFinite(Number(p.ttsRate))?Number(p.ttsRate):(style.rate==null?1:style.rate);if(rate)rate.value=Utils.clamp(effective,.5,2).toFixed(2);if(rateOut)rateOut.textContent=`${Number(rate?.value||effective).toFixed(2)}x`;
         /* v66: unsaved draft style/rate wins over the profile mirror
            above (voiceschanged/populate must not silently revert edits) */
         try{let m=document.getElementById('runnerModal');if(m&&m.classList.contains('show')&&window.__runproV56RefreshSettings)__runproV56RefreshSettings();}catch(e){}
     }
-    getTtsPreviewText(lang,styleId){let style=TTS_STYLES[styleId]||TTS_STYLES.default;let name=lang==='zh'?(style.zh==='(預設)'?'預設':style.zh):(style.en==='(Default)'?'Default':style.en);/* v66 style name + a short sentence, long enough to hear the rate, one utterance */return lang==='zh'?name+'，保持呼吸，穩住節奏，我們一起跑到最後':name+', keep breathing, hold your rhythm, and run strong to the finish';}
+    getTtsPreviewText(lang,styleId){let style=Object.prototype.hasOwnProperty.call(TTS_STYLES,styleId)?TTS_STYLES[styleId]:TTS_STYLES.default; /* v67 proto */let name=lang==='zh'?(style.zh==='(預設)'?'預設':style.zh):(style.en==='(Default)'?'Default':style.en);/* v66 style name + a short sentence, long enough to hear the rate, one utterance */return lang==='zh'?name+'，保持呼吸，穩住節奏，我們一起跑到最後':name+', keep breathing, hold your rhythm, and run strong to the finish';}
     previewTtsPreference(delay=250,reason='adjust'){/* v66 snapshot at adjustment time: later DOM refresh / voiceschanged cannot rewrite the pending preview; generation token in VoiceApp.schedulePreview */let p=AppState.state.profiles[AppState.state.activeP]||{},lang=document.querySelector('#segLang .seg-btn.active')?.dataset.val||p.lang||'zh',voiceName=document.getElementById('rmVoiceSelect')?.value||'',styleId=document.getElementById('rmStyleSelect')?.value||'default',rate=Utils.clamp(parseFloat(document.getElementById('rmRateSlider')?.value)||1,.5,2);VoiceApp.schedulePreview(delay,{text:this.getTtsPreviewText(lang,styleId),lang,voiceName,styleId,rate},reason);} /* v35: VoicePlayer is the only speechSynthesis caller */
-    getProgramDisplayName(profile=null){let p=profile||AppState.state.profiles[AppState.state.activeP]||{},d=i18n[p.lang]||i18n.zh,row=d.prog?.[`p${Number(p.lastProg)||0}`];return Array.isArray(row)&&row[0]?row[0]:(p.lang==='zh'?'主要訓練':'Main Training');}
+    getProgramDisplayName(profile=null){let p=profile||AppState.state.profiles[AppState.state.activeP]||{},d=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */,row=d.prog?.[`p${Number(p.lastProg)||0}`];return Array.isArray(row)&&row[0]?row[0]:(p.lang==='zh'?'主要訓練':'Main Training');}
     ensureGlobalPhase(profile=null){let p=profile||AppState.state.profiles[AppState.state.activeP]||{};if(!p.globalPhase||typeof p.globalPhase!=='object'){let x=p.phaseMemory?.[Number(p.lastProg)]||p;p.globalPhase={warmSpd:Number(x.warmSpd??p.warmSpd),warmInc:Number(x.warmInc??p.warmInc),coolSpd:Number(x.coolSpd??p.coolSpd),coolInc:Number(x.coolInc??p.coolInc),warmPct:Number(x.warmPct??p.warmPct??10),coolPct:Number(x.coolPct??p.coolPct??10),phaseManual:{...(x.phaseManual||p.phaseManual||{})}};}return p.globalPhase;}
     captureDisplayedPhase(x){let p=AppState.state.profiles[AppState.state.activeP]||{},met=(document.querySelector('#segUnit .seg-btn.active')?.dataset.val||p.unit)!=='imperial',read=(id,f,old)=>{let v=parseFloat(document.getElementById(id)?.value);return Number.isFinite(v)?v*f:old;},a=this.getPhaseAllocationFromUI();x.warmSpd=read('rmWarmSpd',met?1:1.609344,x.warmSpd??p.warmSpd);x.coolSpd=read('rmCoolSpd',met?1:1.609344,x.coolSpd??p.coolSpd);x.warmInc=read('rmWarmInc',1,x.warmInc??p.warmInc);x.coolInc=read('rmCoolInc',1,x.coolInc??p.coolInc);x.warmPct=a.warmPct;x.coolPct=a.coolPct;x.phaseManual={warmSpd:document.getElementById('rmWarmSpd')?.dataset.manual==='true',warmInc:document.getElementById('rmWarmInc')?.dataset.manual==='true',coolSpd:document.getElementById('rmCoolSpd')?.dataset.manual==='true',coolInc:document.getElementById('rmCoolInc')?.dataset.manual==='true'};return x;}
-    applyPhaseScopeUI(profile=null){let p=profile||AppState.state.profiles[AppState.state.activeP]||{},g=!!p.globalPhaseEnabled,x=g?this.ensureGlobalPhase(p):(p.phaseMemory?.[Number(p.lastProg)]||p),met=(document.querySelector('#segUnit .seg-btn.active')?.dataset.val||p.unit)!=='imperial',put=(id,k,spd=false)=>{let e=document.getElementById(id),manual=!!x.phaseManual?.[k],v=Number(x[k]);if(!e)return;e.dataset.manual=manual?'true':'false';e.value=manual&&Number.isFinite(v)?Number(spd&&!met?v/1.609344:v).toFixed(1):'';e.classList.toggle('phase-auto',!manual);};put('rmWarmInc','warmInc');put('rmWarmSpd','warmSpd',true);put('rmCoolInc','coolInc');put('rmCoolSpd','coolSpd',true);document.getElementById('warmPctSlider').value=Utils.clamp(Math.round(Number(x.warmPct??10)),0,40);document.getElementById('mainEndSlider').value=100-Utils.clamp(Math.round(Number(x.coolPct??10)),0,40);let t=document.getElementById('phaseScopeToggle'),d=i18n[p.lang]||i18n.zh;if(t){t.textContent=g?d.phase_all:this.getProgramDisplayName(p);t.classList.toggle('phase-global',g);t.classList.toggle('phase-program',!g);t.setAttribute('aria-pressed',g?'true':'false');}let adv=document.getElementById('advSettings');adv?.classList.toggle('phase-global-scope',g);adv?.classList.toggle('phase-program-scope',!g);this.updatePhaseAllocationUI();this.refreshPhaseAutoUI(p);}
+    applyPhaseScopeUI(profile=null){let p=profile||AppState.state.profiles[AppState.state.activeP]||{},g=!!p.globalPhaseEnabled,x=g?this.ensureGlobalPhase(p):(p.phaseMemory?.[Number(p.lastProg)]||p),met=(document.querySelector('#segUnit .seg-btn.active')?.dataset.val||p.unit)!=='imperial',put=(id,k,spd=false)=>{let e=document.getElementById(id),manual=!!x.phaseManual?.[k],v=Number(x[k]);if(!e)return;e.dataset.manual=manual?'true':'false';e.value=manual&&Number.isFinite(v)?Number(spd&&!met?v/1.609344:v).toFixed(1):'';e.classList.toggle('phase-auto',!manual);};put('rmWarmInc','warmInc');put('rmWarmSpd','warmSpd',true);put('rmCoolInc','coolInc');put('rmCoolSpd','coolSpd',true);document.getElementById('warmPctSlider').value=Utils.clamp(Math.round(Number(x.warmPct??10)),0,40);document.getElementById('mainEndSlider').value=100-Utils.clamp(Math.round(Number(x.coolPct??10)),0,40);let t=document.getElementById('phaseScopeToggle'),d=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;if(t){t.textContent=g?d.phase_all:this.getProgramDisplayName(p);t.classList.toggle('phase-global',g);t.classList.toggle('phase-program',!g);t.setAttribute('aria-pressed',g?'true':'false');}let adv=document.getElementById('advSettings');adv?.classList.toggle('phase-global-scope',g);adv?.classList.toggle('phase-program-scope',!g);this.updatePhaseAllocationUI();this.refreshPhaseAutoUI(p);}
     togglePhaseScope(){let p=AppState.state.profiles[AppState.state.activeP];if(!p)return;if(p.globalPhaseEnabled){this.captureDisplayedPhase(this.ensureGlobalPhase(p));p.globalPhaseEnabled=false;}else{let id=Number(p.lastProg)||0;p.phaseMemory=p.phaseMemory||{};this.captureDisplayedPhase(p.phaseMemory[id]||(p.phaseMemory[id]={}));this.ensureGlobalPhase(p);p.globalPhaseEnabled=true;}this.applyPhaseScopeUI(p);this.flushProfileData();this.recalc(true);}
     getPhaseAllocationFromUI(){let w=Utils.clamp(Math.round(Number(document.getElementById('warmPctSlider')?.value??0)),0,40),end=Utils.clamp(Math.round(Number(document.getElementById('mainEndSlider')?.value??100)),Math.max(60,w+20),100),c=Utils.clamp(100-end,0,Math.min(40,80-w));return {warmPct:w,mainPct:100-w-c,coolPct:c};}
     positionPhaseLabels(wp,mp,cp){let place=(boxId,centers)=>{let box=document.getElementById(boxId);if(!box||box.clientWidth<1)return false;let bw=box.clientWidth;[...box.children].forEach((el,i)=>{let half=el.offsetWidth/2+3,desired=bw*centers[i]/100;el.style.left=`${Utils.clamp(desired,half,bw-half)}px`;});return true;};return place('phaseNames',[wp/2,wp+mp/2,100-cp/2])&&place('phaseMins',[wp/2,wp+mp/2,100-cp/2]);}
@@ -6936,13 +6944,13 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     validateRunnerForm() {
         let name = document.getElementById('rmName').value.trim(); let isNew = document.querySelector('.runner-tag.add-new')?.classList.contains('active')||false; /* v45 fuzz: selector may not be rendered yet */ let isValid = true;
         if (!name) isValid = false;
-        if (isNew && AppState.state.profiles[name]) { document.getElementById('nameInputWrap').classList.add('error'); document.getElementById('nameErrorMsg').classList.add('show'); isValid = false; } else { document.getElementById('nameInputWrap').classList.remove('error'); document.getElementById('nameErrorMsg').classList.remove('show'); }
+        if (isNew && Object.prototype.hasOwnProperty.call(AppState.state.profiles,name)) { document.getElementById('nameInputWrap') /* v67 proto */.classList.add('error'); document.getElementById('nameErrorMsg').classList.add('show'); isValid = false; } else { document.getElementById('nameInputWrap').classList.remove('error'); document.getElementById('nameErrorMsg').classList.remove('show'); }
         let profileCount = Object.keys(AppState.state.profiles).length; let btnDelete = document.getElementById('btnRmDelete'); if(btnDelete){btnDelete.disabled=profileCount<=1;if(profileCount<=1)this.setProfileDeleteReveal(false);}
         document.getElementById('btnRmSave').disabled = !isValid; return isValid;
     }
 
     switchRunner(name) {
-        if(!AppState.state.profiles[name]) return;
+        if(!Object.prototype.hasOwnProperty.call(AppState.state.profiles,name)) return; /* v67 proto */
         clearTimeout(this.saveDebounceTimer); this.flushProfileData();
         this.setProfileDeleteReveal(false); VoiceApp.cancelPreview('runner-switch'); VoiceApp.clear(); this.charts.teardown(); AppState.state.activeP = name; this.saveData();
         requestAnimationFrame(() => { this.updateI18n(); this.recalc(); this.renderRunnerSelector(); this.populateRunnerForm(AppState.state.profiles[name]); });
@@ -6964,7 +6972,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     }
 
     clearRunnerForm() {
-        let p = AppState.state.profiles[AppState.state.activeP]; let d = i18n[p.lang] || i18n['zh']; document.getElementById('rmName').value = '';
+        let p = AppState.state.profiles[AppState.state.activeP]; let d = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */; document.getElementById('rmName').value = '';
         ['rmAge','rmWeight','rmHeight','rmInseam','rmSMM','rmBF','rmRHR','rmMHR','rmECW','rmVO2', 'rmMxS','rmWarmSpd','rmCoolSpd','rmMxI','rmWarmInc','rmCoolInc'].forEach(id => { let el = document.getElementById(id); if(el){el.value='';if(['rmWarmInc','rmWarmSpd','rmCoolInc','rmCoolSpd'].includes(id))el.dataset.manual='false';}if(id==='rmRHR')el.dataset.manual='false'; }); this.autoFillRHR();
     }
 
@@ -7035,14 +7043,14 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
                it is Pause again. Hit-tested in browser_v38. */
             document.getElementById('btnPause').className = `btn-ctrl btn-pause ${(!R && s !== 'PRE_FLIGHT') ? 'btn-hide' : ''}`;
             let btnPause = document.getElementById('btnPause'); btnPause.disabled = false; btnPause.style.opacity = '1'; btnPause.style.pointerEvents = 'auto';
-            { let pp = AppState.state.profiles[AppState.state.activeP]; let dd = i18n[pp.lang] || i18n['zh'];
+            { let pp = AppState.state.profiles[AppState.state.activeP]; let dd = (Object.prototype.hasOwnProperty.call(i18n,pp.lang)?i18n[pp.lang]:i18n.zh) /* v67 proto */;
               document.getElementById('lblPause').textContent = (s === 'PRE_FLIGHT') ? dd.btn_cancel : dd.btn_pause;
               let _pp = btnPause.querySelector('svg path');
               if (_pp) _pp.setAttribute('d', (s === 'PRE_FLIGHT')
                   ? 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'
                   : 'M6 19h4V5H6v14zm8-14v14h4V5h-4z'); }
 
-            let p = AppState.state.profiles[AppState.state.activeP]; let d = i18n[p.lang] || i18n['zh'];
+            let p = AppState.state.profiles[AppState.state.activeP]; let d = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;
             document.getElementById('lblBtnRight').textContent = (P && AppState.state.accumMs > 0) ? d.btn_resume : d.btn_start;
 
             document.getElementById('setup-view').classList.toggle('active', S); document.getElementById('run-view').classList.toggle('active', !S); document.getElementById('runProgressRow').classList.toggle('show', !S);
@@ -7381,7 +7389,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     _processPhysicsTick(dt) {
         dt = Number(dt); if(!Number.isFinite(dt) || dt <= 0) return;
         let m = AppState.state.snapshot; let ms = AppState.state.accumMs; let oldM = Math.floor(ms/60000);
-        let p = AppState.state.profiles[AppState.state.activeP]; let pClean = PhysioEngine.sanitize(p); let isMet = p.unit !== 'imperial'; let dStr = i18n[p.lang] || i18n['zh'];
+        let p = AppState.state.profiles[AppState.state.activeP]; let pClean = PhysioEngine.sanitize(p); let isMet = p.unit !== 'imperial'; let dStr = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;
         if (!m || m.length === 0) return;
 
         let oldCS = Math.floor(ms) % 60000;
@@ -7588,7 +7596,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     }
 
     renderStatsBlock(prefix, stats, profile, opts = {}) {
-        let d = i18n[profile.lang] || i18n['zh']; let isMet = profile.unit !== 'imperial';
+        let d = (Object.prototype.hasOwnProperty.call(i18n,profile.lang)?i18n[profile.lang]:i18n.zh) /* v67 proto */; let isMet = profile.unit !== 'imperial';
         Binder.updateBatch({
             [`${prefix}Dist`]: `${(isMet ? stats.distKm : stats.distKm/1.609344).toFixed(2)} ${isMet?'km':'mi'}`,
             [`${prefix}Elev`]: `${Math.round(isMet ? stats.elevM : stats.elevM*3.28084)} ${isMet?'m':'ft'}`,
@@ -7686,7 +7694,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
            manually dragged the phase allocation for this programme
            (phasePctManual), selection defaults warm/cool to 0.
            globalPhase, when enabled, still wins in solveBlueprint. */
-        if(PROG_META[pid] && !p.phasePctManual) { p.warmPct = 0; p.coolPct = 0; }
+        if(Object.prototype.hasOwnProperty.call(PROG_META,pid) && !p.phasePctManual) /* v67 proto */ { p.warmPct = 0; p.coolPct = 0; }
     }
 
     /* v41: TENK target time/distance shown on the card, applied on
@@ -7729,10 +7737,10 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         clearTimeout(this.saveDebounceTimer); this.flushProfileData();
     }
     _applyRunnerFuelMemory(tab=this.fmState.tab) {
-        let m=this._getRunnerFuelMemory(tab), db=FUEL_DB[tab.toUpperCase()]||[];
+        let m=this._getRunnerFuelMemory(tab), db=(Object.prototype.hasOwnProperty.call(FUEL_DB,tab.toUpperCase())?FUEL_DB[tab.toUpperCase()]:[]) /* v67 proto */;
         if(!m) { /* v61 A-14: no memory -> same defaults the settings
                      screen shows, not first DB row (32Gi) */
-            const defBrand={gel:'Enervit',bcaa:'BPN',minerals:'Precision Fuel & Hydration'}[tab];
+            const defBrand=Object.prototype.hasOwnProperty.call({gel:1,bcaa:1,minerals:1},tab)?{gel:'Enervit',bcaa:'BPN',minerals:'Precision Fuel & Hydration'}[tab]:undefined; /* v67 proto */
             const pr=db.find(x=>x.brand===defBrand);
             if(pr){this.fmState.tab=tab;this.fmState.brand=defBrand;this.fmState.product=pr;
                 if(window.__v61hit)__v61hit('fuel-default-brand');return true;}
@@ -7776,7 +7784,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         const quickMem = scheduledItem || (tabMem ? {...tabMem,tab:this.fmState.tab,product:this._getProductData(this.fmState.tab,tabMem.brand,tabMem.productEn)} : this.lastFuelMemory);
         document.getElementById('fmQuickWrap').classList.toggle('hidden', !quickMem);
         if(quickMem) {
-            let p = AppState.state.profiles[AppState.state.activeP]; let isZh = p.lang === 'zh'; let d=i18n[p.lang]||i18n.zh;
+            let p = AppState.state.profiles[AppState.state.activeP]; let isZh = p.lang === 'zh'; let d=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;
             document.querySelector('#btnQuickLast .fm-quick-title').textContent = scheduledItem ? d.fm_quick_current : d.fm_quick_title;
             let qType = scheduledItem ? (scheduledItem.type==='MINERALS'?'minerals':scheduledItem.type.toLowerCase()) : quickMem.tab;
             let qProduct = quickMem.product;
@@ -7799,7 +7807,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
 
     _renderFuelingStep2(preserve=true) {
         let p=AppState.state.profiles[AppState.state.activeP],isZh=p.lang==='zh',bSel=document.getElementById('fmBrandSel'),pWrap=document.getElementById('fmProductWrap');
-        pWrap.classList.remove('hidden'); let db=FUEL_DB[this.fmState.tab.toUpperCase()]||[],brands=[...new Set(db.map(x=>x.brand))].sort();
+        pWrap.classList.remove('hidden'); let db=(Object.prototype.hasOwnProperty.call(FUEL_DB,this.fmState.tab.toUpperCase())?FUEL_DB[this.fmState.tab.toUpperCase()]:[]) /* v67 proto */,brands=[...new Set(db.map(x=>x.brand))].sort();
         let wantedBrand=preserve?this.fmState.brand:''; bSel.innerHTML=''; brands.forEach(b=>bSel.add(new Option(b,b)));
         this.fmState.brand=brands.includes(wantedBrand)?wantedBrand:(brands[0]||''); bSel.value=this.fmState.brand;
         let vSel=document.getElementById('fmVesselSel'),wantedVessel=preserve?this.fmState.vesselId:'cup'; vSel.innerHTML='';
@@ -7808,7 +7816,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         this._renderFuelingStep3(preserve);
     }
     _renderFuelingStep3(preserve=true) {
-        let p=AppState.state.profiles[AppState.state.activeP],isZh=p.lang==='zh',pSel=document.getElementById('fmProductSel'),db=FUEL_DB[this.fmState.tab.toUpperCase()]||[];
+        let p=AppState.state.profiles[AppState.state.activeP],isZh=p.lang==='zh',pSel=document.getElementById('fmProductSel'),db=(Object.prototype.hasOwnProperty.call(FUEL_DB,this.fmState.tab.toUpperCase())?FUEL_DB[this.fmState.tab.toUpperCase()]:[]) /* v67 proto */;
         let prods=db.filter(x=>x.brand===this.fmState.brand),wanted=preserve&&this.fmState.product?this.fmState.product.en:''; pSel.innerHTML='';
         prods.forEach(pr=>pSel.add(new Option(pr[isZh?'zh':'en'],pr.en)));
         this.fmState.product=prods.find(x=>x.en===wanted)||prods[0]||null; if(this.fmState.product)pSel.value=this.fmState.product.en;
@@ -7816,7 +7824,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         else this._autoVesselApproximation();
     }
     _getProductData(tab, brand, enName) {
-        return FUEL_DB[tab.toUpperCase()].find(x => x.brand === brand && x.en === enName);
+        return (Object.prototype.hasOwnProperty.call(FUEL_DB,tab.toUpperCase())?FUEL_DB[tab.toUpperCase()]:[]).find(x => x.brand === brand && x.en === enName); /* v67 proto */
     }
 
     _autoVesselApproximation() {
@@ -7915,7 +7923,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     }
     renderPreviewList() {
         let ul = document.getElementById('previewList'); if (!ul) return;
-        let p = AppState.state.profiles[AppState.state.activeP]; let isMet = p.unit !== 'imperial'; let d = i18n[p.lang] || i18n['zh']; let isZh = p.lang === 'zh';
+        let p = AppState.state.profiles[AppState.state.activeP]; let isMet = p.unit !== 'imperial'; let d = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */; let isZh = p.lang === 'zh';
         let m = AppState.state.snapshot; let vdb = d.phases;
         if (!m || m.length === 0) return;
 
@@ -8095,7 +8103,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     }
 
     updateUIDataOnly() {
-        let p = PhysioEngine.sanitize(AppState.state.profiles[AppState.state.activeP]); let isMet = p.unit !== 'imperial'; let d = i18n[p.lang] || i18n['zh'];
+        let p = PhysioEngine.sanitize(AppState.state.profiles[AppState.state.activeP]); let isMet = p.unit !== 'imperial'; let d = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;
         let m = AppState.state.snapshot;
         document.getElementById('lblBtnLeft').textContent = AppState.state.activeP.substring(0,8);
 
@@ -8114,7 +8122,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         });
 
         let pg = document.getElementById('progGrid'); pg.innerHTML = '';
-        let showList = PROG_CATEGORIES[p.lastCat] || PROG_CATEGORIES['FAT_BURN'];
+        let showList = Object.prototype.hasOwnProperty.call(PROG_CATEGORIES,p.lastCat) ? PROG_CATEGORIES[p.lastCat] : PROG_CATEGORIES['FAT_BURN']; /* v67 proto */
         for(let i=0;i<PROGRAM_REGISTRY_AUDIT.count;i++){
             let btn = document.createElement('div'); btn.className = `prog-card ${showList.includes(i) ? '' : 'hide'}`; btn.dataset.action = 'select-prog'; btn.dataset.pid = i;
             const progCopy = d.prog && d.prog[`p${i}`];
@@ -8142,7 +8150,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
 
     saveRunnerModal() {
         let name = document.getElementById('rmName').value.trim(); if(!name){NotificationManager.show(document.querySelector('#segLang .seg-btn.active')?.dataset.val==='en'?'Enter a runner name first':'先輸入跑者名字',true);return;} /* v57 C-10 */
-        let isNew = document.querySelector('.runner-tag.add-new')?.classList.contains('active')||false; if (isNew && AppState.state.profiles[name]){NotificationManager.show('這個名字已經有跑者了，換一個名字 / Name already exists',true);return;} /* v57 C-10 */
+        let isNew = document.querySelector('.runner-tag.add-new')?.classList.contains('active')||false; if (isNew && Object.prototype.hasOwnProperty.call(AppState.state.profiles,name)){NotificationManager.show('這個名字已經有跑者了 /* v67 proto */，換一個名字 / Name already exists',true);return;} /* v57 C-10 */
         let isMet = document.querySelector('#segUnit .seg-btn.active').dataset.val === 'metric'; let actP = AppState.state.profiles[AppState.state.activeP];
 
         const getV=(id,f,fallback=0)=>{let v=parseFloat(document.getElementById(id).value);return (Number.isFinite(v)?v:fallback)*f;}
@@ -8164,15 +8172,15 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         if (!isNew && name !== AppState.state.activeP) { const _from = AppState.state.activeP;
           if(window.__runproV17QueueRename && !window.__runproV17QueueRename(_from, name)) return;
           delete AppState.state.profiles[_from]; }
-        AppState.state.activeP=name;AppState.state.profiles[name]=p;clearTimeout(this.saveDebounceTimer);
+        AppState.state.activeP=name;Object.defineProperty(AppState.state.profiles,name,{value:p,enumerable:true,writable:true,configurable:true}); /* v67 proto: __proto__ name stays own */clearTimeout(this.saveDebounceTimer);
         this.updateI18n(); this.recalc();
-        if(this.flushProfileData()){ VoiceApp.cancelPreview('save'); window.__runproV56SettingsSaved&&__runproV56SettingsSaved(name); if(window.__RUNPRO_V17__)window.__RUNPRO_V17__.runOps(); this.closeModal('runnerModal'); NotificationManager.show((i18n[p.lang] || i18n['zh']).warn_save, false); }
+        if(this.flushProfileData()){ VoiceApp.cancelPreview('save'); window.__runproV56SettingsSaved&&__runproV56SettingsSaved(name); if(window.__RUNPRO_V17__)window.__RUNPRO_V17__.runOps(); this.closeModal('runnerModal'); NotificationManager.show(((Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */).warn_save, false); }
         else { window.__runproV56SettingsSaveFailed&&__runproV56SettingsSaveFailed(); NotificationManager.show(p.lang==='en' ? 'Save failed — profile not stored. Tap Save to retry.' : '儲存失敗，資料還沒存好，請再按一次儲存重試', true); }
     }
 
     openHistory(options={}) {
         if(options.migrate&&!this._historyMigrationPass){this._historyMigrationPass=true;LegacyMigration.run().then(()=>{this._historyMigrationPass=false;if(document.getElementById('historyModal')?.classList.contains('show'))this.openHistory({migrate:false})});}
-        this.charts.teardown(); let hc = document.getElementById('historyContent'); let sel = document.getElementById('histRunnerSelect'); let p = AppState.state.profiles[AppState.state.activeP]; let isMet = p.unit !== 'imperial'; let dStr = i18n[p.lang] || i18n['zh'];
+        this.charts.teardown(); let hc = document.getElementById('historyContent'); let sel = document.getElementById('histRunnerSelect'); let p = AppState.state.profiles[AppState.state.activeP]; let isMet = p.unit !== 'imperial'; let dStr = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;
         sel.innerHTML = ''; Object.keys(AppState.state.profiles).forEach(k => { let o = document.createElement('option'); o.value = k; o.textContent = k; sel.appendChild(o); }); sel.value = AppState.state.activeP;
         let fetchTarget = sel.value; hc.innerHTML = `<div class="empty-state">${dStr.history_loading}</div>`; this.openModal('historyModal');
 
@@ -8216,7 +8224,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
 
     endWorkout() {
         AppState.state.remapCurve=null; /* v42 */
-        VoiceApp.clear(); let ms = AppState.state.accumMs; let p = AppState.state.profiles[AppState.state.activeP]; let d = i18n[p.lang] || i18n['zh'];
+        VoiceApp.clear(); let ms = AppState.state.accumMs; let p = AppState.state.profiles[AppState.state.activeP]; let d = (Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;
         localStorage.removeItem('runState_v63'); this.updateStatsBlock('rAct', ms, true);
 
         if(RunAcc.sec >= 10 && ms >= 10000) {
@@ -8252,9 +8260,9 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     getDynamicPageIdentity(){let raw=decodeURIComponent((window.location.pathname.split('/').pop()||'index.html'));if(!/\.html?$/i.test(raw))raw='index.html';let prefix=raw.replace(/\.html?$/i,'').replace(/[^a-zA-Z0-9_-]+/g,'_')||'runpro';return{file:raw,prefix,url:`${window.location.origin}/${raw}`};}
     ensureSummaryExportActions(){let ledger=document.querySelector('#summaryModal .sum-ledger');if(!ledger)return;let box=document.getElementById('summaryExportActions');if(!box){box=document.createElement('div');box.id='summaryExportActions';box.className='sum-export-actions';box.innerHTML=`<button type="button" class="sum-export-btn share" data-action="summary-share"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/></svg><span data-i18n="share_friends"></span></button><button type="button" class="sum-export-btn tcx" data-action="summary-tcx"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.8 1.4 1.8 13.4h4.4l1.6-3.3 1.7 3.3h4.4L7.8 1.4Zm7.6 10.7h4.1l-4.7 9.7-4.8-9.7h4.1l.7 1.5.6-1.5Z"/></svg><span data-i18n="download_tcx"></span></button>`;ledger.appendChild(box);box.addEventListener('click',e=>{let a=e.target.closest('[data-action]');if(!a)return;a.disabled=true;Promise.resolve(a.dataset.action==='summary-share'?this.shareSummaryCard():this.downloadSummaryTCX()).finally(()=>a.disabled=false);});}let d=i18n[(AppState.state.profiles[AppState.state.activeP]||{}).lang]||i18n.zh;box.querySelector('[data-i18n="share_friends"]').textContent=d.share_friends;box.querySelector('[data-i18n="download_tcx"]').textContent=d.download_tcx;}
     summarySamples(x){if(Array.isArray(x.samples)&&x.samples.length)return x.samples;let out=[],m=x.matrix||[],secs=Math.max(1,Math.round((x.ms||m.length*60000)/1000)),dist=0;for(let i=0;i<secs;i++){let row=m[Math.min(m.length-1,Math.floor(i/60))]||{},spd=+row.spd||+x.avgSpd||0,hr=+row.hr||+x.avgHr||0,inc=+row.inc||0;dist+=spd/3.6;let pwr=spd>0?Math.max(0,Math.round((+x.weight||70)*9.80665*(spd/3.6)*(0.018+Math.max(0,inc)/100))):0;out.push({s:i,distM:dist,spd,hr,pwr});}return out;}
-    makeSummaryCanvas(){let x=this._summaryExportData,p=AppState.state.profiles[AppState.state.activeP]||{},d=i18n[p.lang]||i18n.zh,id=this.getDynamicPageIdentity(),c=document.createElement('canvas');c.width=c.height=1080;let g=c.getContext('2d'),grad=g.createLinearGradient(0,0,1080,1080);grad.addColorStop(0,'#050607');grad.addColorStop(.55,'#111318');grad.addColorStop(1,'#050505');g.fillStyle=grad;g.fillRect(0,0,1080,1080);g.strokeStyle='#34363c';g.lineWidth=2;g.strokeRect(48,48,984,984);g.fillStyle='#fff';g.font='900 58px -apple-system,Segoe UI,sans-serif';g.fillText(d.card_title,72,135);g.fillStyle='#8e8e93';g.font='700 28px -apple-system,Segoe UI,sans-serif';g.fillText(`${p.name||AppState.state.activeP}  ·  ${new Date(x.date).toLocaleDateString(p.lang==='zh'?'zh-TW':'en-US')}`,72,184);let stats=[[d.card_duration,Utils.fmtTime(x.ms)],[d.card_distance,`${x.distKm.toFixed(2)} km`],[d.card_pace,Utils.getPaceStr(x.avgSpd,true)],[d.card_hr,x.avgHr>0?`${Math.round(x.avgHr)} bpm`:'—'],[d.card_elevation,`${Math.round(x.elevM)} m`],[d.card_calories,`${Math.round(x.kcal)} kcal`]];stats.forEach((q,i)=>{let col=i%2,row=Math.floor(i/2),xx=72+col*480,yy=300+row*170;g.fillStyle='#8e8e93';g.font='700 25px -apple-system,Segoe UI,sans-serif';g.fillText(q[0],xx,yy);g.fillStyle=i===1?'#32D74B':'#fff';g.font='900 52px -apple-system,Segoe UI,sans-serif';g.fillText(q[1],xx,yy+64);});g.strokeStyle='#2a2c32';g.beginPath();g.moveTo(72,820);g.lineTo(1008,820);g.stroke();g.fillStyle='#d1d1d6';g.font='700 25px -apple-system,Segoe UI,sans-serif';g.fillText(`${d.share_recommend}:`,72,882);g.fillStyle='#64D2FF';g.font='700 24px ui-monospace,SFMono-Regular,monospace';g.fillText(id.url,72,925);return c;}
-    shareSummaryCard(){let p=AppState.state.profiles[AppState.state.activeP]||{},d=i18n[p.lang]||i18n.zh,id=this.getDynamicPageIdentity(),c=this.makeSummaryCanvas(),text=`${d.share_text}: ${id.url}`;return new Promise(resolve=>c.toBlob(blob=>{let file=new File([blob],`${id.prefix}_${new Date().toISOString().slice(0,10).replaceAll('-','')}.png`,{type:'image/png'}),fallback=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);navigator.clipboard?.writeText(text);this.notify(d.share_failed);resolve();};if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){navigator.share({title:d.share_title,text,url:id.url,files:[file]}).then(resolve).catch(e=>e?.name==='AbortError'?resolve():fallback());}else fallback();},'image/png',1));}
-    downloadSummaryTCX(){try{let x=this._summaryExportData,id=this.getDynamicPageIdentity(),samples=this.summarySamples(x),start=new Date(x.date||Date.now()),xmlEsc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c])),hasHr=samples.some(q=>q.hr>0),hasP=samples.some(q=>q.pwr>0),tracks=samples.map(q=>`<Trackpoint><Time>${new Date(start.getTime()+q.s*1000).toISOString()}</Time><DistanceMeters>${q.distM.toFixed(2)}</DistanceMeters>${hasHr&&q.hr>0?`<HeartRateBpm><Value>${Math.round(q.hr)}</Value></HeartRateBpm>`:''}<Extensions><ns3:TPX>${hasP&&q.pwr>0?`<ns3:Watts>${Math.round(q.pwr)}</ns3:Watts>`:''}<ns3:Speed>${(q.spd/3.6).toFixed(4)}</ns3:Speed></ns3:TPX></Extensions></Trackpoint>`).join(''),xml=`<?xml version="1.0" encoding="UTF-8"?><TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2"><Activities><Activity Sport="Running"><Id>${start.toISOString()}</Id><Lap StartTime="${start.toISOString()}"><TotalTimeSeconds>${(x.ms/1000).toFixed(1)}</TotalTimeSeconds><DistanceMeters>${(x.distKm*1000).toFixed(2)}</DistanceMeters><Calories>${Math.max(0,Math.round(x.kcal))}</Calories><Intensity>Active</Intensity><TriggerMethod>Manual</TriggerMethod><Track>${tracks}</Track></Lap><Creator xsi:type="Device_t"><Name>${xmlEsc(id.prefix)}</Name><UnitId>0</UnitId><ProductID>0</ProductID><Version><VersionMajor>72</VersionMajor><VersionMinor>0</VersionMinor><BuildMajor>0</BuildMajor><BuildMinor>0</BuildMinor></Version></Creator></Activity></Activities></TrainingCenterDatabase>`,blob=new Blob([xml],{type:'application/vnd.garmin.tcx+xml;charset=utf-8'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${id.prefix}_${start.toISOString().slice(0,10).replaceAll('-','')}.tcx`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);return true;}catch(e){let p=AppState.state.profiles[AppState.state.activeP]||{},d=i18n[p.lang]||i18n.zh;this.notify(d.tcx_failed);console.error(e);return false;}}
+    makeSummaryCanvas(){let x=this._summaryExportData,p=AppState.state.profiles[AppState.state.activeP]||{},d=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */,id=this.getDynamicPageIdentity(),c=document.createElement('canvas');c.width=c.height=1080;let g=c.getContext('2d'),grad=g.createLinearGradient(0,0,1080,1080);grad.addColorStop(0,'#050607');grad.addColorStop(.55,'#111318');grad.addColorStop(1,'#050505');g.fillStyle=grad;g.fillRect(0,0,1080,1080);g.strokeStyle='#34363c';g.lineWidth=2;g.strokeRect(48,48,984,984);g.fillStyle='#fff';g.font='900 58px -apple-system,Segoe UI,sans-serif';g.fillText(d.card_title,72,135);g.fillStyle='#8e8e93';g.font='700 28px -apple-system,Segoe UI,sans-serif';g.fillText(`${p.name||AppState.state.activeP}  ·  ${new Date(x.date).toLocaleDateString(p.lang==='zh'?'zh-TW':'en-US')}`,72,184);let stats=[[d.card_duration,Utils.fmtTime(x.ms)],[d.card_distance,`${x.distKm.toFixed(2)} km`],[d.card_pace,Utils.getPaceStr(x.avgSpd,true)],[d.card_hr,x.avgHr>0?`${Math.round(x.avgHr)} bpm`:'—'],[d.card_elevation,`${Math.round(x.elevM)} m`],[d.card_calories,`${Math.round(x.kcal)} kcal`]];stats.forEach((q,i)=>{let col=i%2,row=Math.floor(i/2),xx=72+col*480,yy=300+row*170;g.fillStyle='#8e8e93';g.font='700 25px -apple-system,Segoe UI,sans-serif';g.fillText(q[0],xx,yy);g.fillStyle=i===1?'#32D74B':'#fff';g.font='900 52px -apple-system,Segoe UI,sans-serif';g.fillText(q[1],xx,yy+64);});g.strokeStyle='#2a2c32';g.beginPath();g.moveTo(72,820);g.lineTo(1008,820);g.stroke();g.fillStyle='#d1d1d6';g.font='700 25px -apple-system,Segoe UI,sans-serif';g.fillText(`${d.share_recommend}:`,72,882);g.fillStyle='#64D2FF';g.font='700 24px ui-monospace,SFMono-Regular,monospace';g.fillText(id.url,72,925);return c;}
+    shareSummaryCard(){let p=AppState.state.profiles[AppState.state.activeP]||{},d=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */,id=this.getDynamicPageIdentity(),c=this.makeSummaryCanvas(),text=`${d.share_text}: ${id.url}`;return new Promise(resolve=>c.toBlob(blob=>{let file=new File([blob],`${id.prefix}_${new Date().toISOString().slice(0,10).replaceAll('-','')}.png`,{type:'image/png'}),fallback=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);navigator.clipboard?.writeText(text);this.notify(d.share_failed);resolve();};if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){navigator.share({title:d.share_title,text,url:id.url,files:[file]}).then(resolve).catch(e=>e?.name==='AbortError'?resolve():fallback());}else fallback();},'image/png',1));}
+    downloadSummaryTCX(){try{let x=this._summaryExportData,id=this.getDynamicPageIdentity(),samples=this.summarySamples(x),start=new Date(x.date||Date.now()),xmlEsc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c])),hasHr=samples.some(q=>q.hr>0),hasP=samples.some(q=>q.pwr>0),tracks=samples.map(q=>`<Trackpoint><Time>${new Date(start.getTime()+q.s*1000).toISOString()}</Time><DistanceMeters>${q.distM.toFixed(2)}</DistanceMeters>${hasHr&&q.hr>0?`<HeartRateBpm><Value>${Math.round(q.hr)}</Value></HeartRateBpm>`:''}<Extensions><ns3:TPX>${hasP&&q.pwr>0?`<ns3:Watts>${Math.round(q.pwr)}</ns3:Watts>`:''}<ns3:Speed>${(q.spd/3.6).toFixed(4)}</ns3:Speed></ns3:TPX></Extensions></Trackpoint>`).join(''),xml=`<?xml version="1.0" encoding="UTF-8"?><TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2"><Activities><Activity Sport="Running"><Id>${start.toISOString()}</Id><Lap StartTime="${start.toISOString()}"><TotalTimeSeconds>${(x.ms/1000).toFixed(1)}</TotalTimeSeconds><DistanceMeters>${(x.distKm*1000).toFixed(2)}</DistanceMeters><Calories>${Math.max(0,Math.round(x.kcal))}</Calories><Intensity>Active</Intensity><TriggerMethod>Manual</TriggerMethod><Track>${tracks}</Track></Lap><Creator xsi:type="Device_t"><Name>${xmlEsc(id.prefix)}</Name><UnitId>0</UnitId><ProductID>0</ProductID><Version><VersionMajor>72</VersionMajor><VersionMinor>0</VersionMinor><BuildMajor>0</BuildMajor><BuildMinor>0</BuildMinor></Version></Creator></Activity></Activities></TrainingCenterDatabase>`,blob=new Blob([xml],{type:'application/vnd.garmin.tcx+xml;charset=utf-8'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${id.prefix}_${start.toISOString().slice(0,10).replaceAll('-','')}.tcx`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);return true;}catch(e){let p=AppState.state.profiles[AppState.state.activeP]||{},d=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;this.notify(d.tcx_failed);console.error(e);return false;}}
     renderSummaryLedgerValue(id, value, display, unit) {
         let el=document.getElementById(id); if(!el) return;
         if(!Number.isFinite(value) || Math.abs(value) < 0.000001) { el.textContent='-'; el.classList.add('sum-zero-value'); }
@@ -8262,7 +8270,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     }
     showSummaryModal(ms, totMs, dKm, elevM, fCal, cCal, aAvg, aMax, zArray, m, penalty = false, fLog = [], rawSplits = []) {
         this.charts.teardown();
-        let op = AppState.state.profiles[AppState.state.activeP]; let isMet = op.unit !== 'imperial'; let iStr = i18n[op.lang] || i18n['zh'];
+        let op = AppState.state.profiles[AppState.state.activeP]; let isMet = op.unit !== 'imperial'; let iStr = (Object.prototype.hasOwnProperty.call(i18n,op.lang)?i18n[op.lang]:i18n.zh) /* v67 proto */;
         let pClean = PhysioEngine.sanitize(this.viewingProfile || op);
 
         let stats = { distKm: dKm, elevM: elevM, fCal: fCal, cCal: cCal, zs: zArray, totalKcal: fCal + cCal };
@@ -8347,7 +8355,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
   const baseGetHist=DB.getHist.bind(DB);
   const normalizeHistory=h=>{let _hadRaw=Array.isArray(h.rawSplits)&&h.rawSplits.length>0;let v={...h};v.schemaVersion=RUNPRO_LIVE_SCHEMA;v.fCal=Number.isFinite(+v.fCal)?+v.fCal:(+v.cal||0)/2;v.cCal=Number.isFinite(+v.cCal)?+v.cCal:Math.max(0,(+v.cal||0)-v.fCal);v.elevM=+v.elevM||0;v.totMs=+v.totMs||(Array.isArray(v.matrix)?v.matrix.length*60000:+v.ms||0);v.fuelLog=Array.isArray(v.fuelLog)?v.fuelLog:[];v.z=Array.isArray(v.z)?v.z:[0,0,0,0,0];if(!Array.isArray(v.rawSplits)&&Array.isArray(v.matrix))v.rawSplits=PhysioEngine.simulatePhysics(v.matrix,AppState.state.hw).rawSplits;if(!v.actualAvg){let sec=Math.max(1,(+v.ms||0)/1000);v.actualAvg={spd:+v.avgSpdKm||0,inc:0,hr:0,lac:0};if(Array.isArray(v.rawSplits)&&v.rawSplits.length){let t=v.rawSplits.reduce((a,r)=>a+(+r.secs||0),0)||sec;v.actualAvg={spd:v.rawSplits.reduce((a,r)=>a+(+r.spd||0)*(+r.secs||0),0)/t,inc:v.rawSplits.reduce((a,r)=>a+(+r.inc||0)*(+r.secs||0),0)/t,hr:v.rawSplits.reduce((a,r)=>a+(+r.hr||0)*(+r.secs||0),0)/t,lac:0}}}v.actualMax=v.actualMax||{spd:v.actualAvg.spd,inc:v.actualAvg.inc,hr:v.actualAvg.hr,lac:v.actualAvg.lac};v.cadence=v.cadence||{avg:0,steps:0,offsetPct:0};v.splitsSource=_hadRaw?'measured':(Array.isArray(v.rawSplits)&&v.rawSplits.length?'simulated':'none');return v};
   LegacyMigration.run=async function(){if(this.running)return this.running;this.running=(async()=>{let profiles=0,records=0,databases=0,failed=0;
-    try{for(let i=0;i<localStorage.length;i++){let k=localStorage.key(i);if(!k||k==='pro_treadmill_v63'||!/^(?:pro_treadmill|protreadmill|treadmill_state|runpro_state)/i.test(k))continue;try{let q=JSON.parse(localStorage.getItem(k)||'null'),ps=q?.profiles||q?.runners;if(ps)for(const [n,r] of Object.entries(ps))if(!AppState.state.profiles[n]){AppState.state.profiles[n]=PhysioEngine.sanitize({...r,name:n},AppState.state.hw);profiles++}}catch(_){}}if(profiles)window.App?.flushProfileData?.()}catch(_){}
+    try{for(let i=0;i<localStorage.length;i++){let k=localStorage.key(i);if(!k||k==='pro_treadmill_v63'||!/^(?:pro_treadmill|protreadmill|treadmill_state|runpro_state)/i.test(k))continue;try{let q=JSON.parse(localStorage.getItem(k)||'null'),ps=q?.profiles||q?.runners;if(ps)for(const [n,r] of Object.entries(ps))if(!Object.prototype.hasOwnProperty.call(AppState.state.profiles,n)){Object.defineProperty(AppState.state.profiles,n,{value:PhysioEngine.sanitize({...r,name:n},AppState.state.hw),enumerable:true,writable:true,configurable:true});profiles++} /* v67 proto */}catch(_){}}if(profiles)window.App?.flushProfileData?.()}catch(_){}
     if(DB.db)try{let tx=DB.db.transaction('history','readwrite'),st=tx.objectStore('history');await new Promise(ok=>{st.openCursor().onsuccess=e=>{let c=e.target.result;if(!c)return ok();let n=normalizeHistory(c.value);if(JSON.stringify(n)!==JSON.stringify(c.value)){c.update(n);records++}c.continue()};tx.onerror=tx.onabort=()=>ok()})}catch(_){}
     if(indexedDB.databases&&DB.db)try{let list=await indexedDB.databases(),names=list.map(x=>x.name).filter(n=>n&&n!=='ProTreadmillDB_U63'&&n!==LiveStateDB.name&&/treadmill|runpro/i.test(n));let existing=await new Promise(ok=>{let tx=DB.db.transaction('history','readonly'),r=tx.objectStore('history').getAll();r.onsuccess=()=>ok(r.result||[]);r.onerror=()=>ok([])}),sig=new Set(existing.map(x=>`${x.runnerName}|${x.date}|${x.ms}`));for(const name of names){try{let od=await new Promise(ok=>{let r=indexedDB.open(name);let to=setTimeout(()=>ok(null),1200);r.onsuccess=()=>{clearTimeout(to);ok(r.result)};r.onerror=()=>{clearTimeout(to);ok(null)};r.onupgradeneeded=()=>{r.transaction.abort();clearTimeout(to);ok(null)}});if(!od)continue;databases++;for(const sn of Array.from(od.objectStoreNames)){let rows=await new Promise(ok=>{try{let tx=od.transaction(sn,'readonly'),r=tx.objectStore(sn).getAll();r.onsuccess=()=>ok(r.result||[]);r.onerror=()=>ok([])}catch(_){ok([])}});for(const row of rows){if(!row||!row.runnerName||!row.date)continue;let n=normalizeHistory(row),k=`${n.runnerName}|${n.date}|${n.ms}`;if(sig.has(k))continue;try{await DB.saveHist(n);sig.add(k);records++}catch(_e){failed++} }}od.close()}catch(_){}}}catch(_){}
     if(failed){try{const _p=AppState.state.profiles[AppState.state.activeP]||{};NotificationManager.show(_p.lang==='en'?('History migration: '+failed+' record(s) failed to import'):('歷史遷移有 '+failed+' 筆紀錄匯入失敗'),true);}catch(_){}}return{profiles,records,databases,failed}})().catch(()=>({profiles:0,records:0,databases:0,failed:0})).finally(()=>this.running=null);return this.running};
@@ -8369,7 +8377,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
   AP._showInterruptionModal=function(gapMs){
     gapMs=Math.max(0,+gapMs||0);if(this._interruptionDecisionPending)return;this._interruptionDecisionPending=true;this._pendingInterruptionGap=0;
     BgWorker.postMessage('STOP');AudioApp.stop();AppState.state.runStatus='PAUSED';RunAcc.lastPauseMs=Date.now();try{window.__runproV34LastPauseAt=Date.now();}catch(_e){}VoiceApp.interruptVoice('interruption'); /* v63: PAUSED first so flush cannot fire resume cb into RUNNING */
-    this.forceEvictModals();let p=AppState.state.profiles[AppState.state.activeP],d=i18n[p.lang]||i18n.zh,mins=Math.floor(gapMs/60000),secs=Math.floor(gapMs%60000/1000),now=Date.now();
+    this.forceEvictModals();let p=AppState.state.profiles[AppState.state.activeP],d=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */,mins=Math.floor(gapMs/60000),secs=Math.floor(gapMs%60000/1000),now=Date.now();
     document.getElementById('intText').textContent=p.lang==='zh'?`偵測到系統中斷，您離開了 ${mins} ${d.unit_mn} ${secs} s。請問這段時間您是...`:`System interrupt detected. You were gone for ${mins} ${d.unit_mn} ${secs} s. During this time, did you...`;
     let keep=document.getElementById('btnIntKeep'),brk=document.getElementById('btnIntBreak'),decided=false;
     const clean=()=>{keep.disabled=false;brk.disabled=false;keep.onclick=null;brk.onclick=null;this._interruptionDecisionPending=false;this.closeModal('interruptionModal')};
@@ -8388,7 +8396,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     const hc=document.getElementById('historyContent'),sel=document.getElementById('histRunnerSelect');
     const activeProfile=AppState.state.profiles[AppState.state.activeP];
     sel.innerHTML='';Object.keys(AppState.state.profiles).forEach(k=>sel.add(new Option(k,k)));sel.value=AppState.state.activeP;
-    const target=sel.value,profile=AppState.state.profiles[target]||activeProfile,d=i18n[profile.lang]||i18n.zh,met=profile.unit!=='imperial';
+    const target=sel.value,profile=AppState.state.profiles[target]||activeProfile,d=(Object.prototype.hasOwnProperty.call(i18n,profile.lang)?i18n[profile.lang]:i18n.zh) /* v67 proto */,met=profile.unit!=='imperial';
     hc.innerHTML=`<div class="empty-state">${d.history_loading}</div>`;this.openModal('historyModal');
     if(options.migrate)await LegacyMigration.run();
     let data;try{data=await DB.getHist(target);}catch(e){
@@ -10582,7 +10590,7 @@ function formatHistDate(ts){
 var d=new Date(ts); if(isNaN(d.getTime()))return '';
 return d.getFullYear()+'/'+pad2(d.getMonth()+1)+'/'+pad2(d.getDate())+' '+pad2(d.getHours())+':'+pad2(d.getMinutes());
 }
-function toastMs(kind){return TOAST_MS[kind]||TOAST_MS.normal;}
+function toastMs(kind){return Object.prototype.hasOwnProperty.call(TOAST_MS,kind)?TOAST_MS[kind]:TOAST_MS.normal;} /* v67 proto */
 function endHoldShouldCancel(dx,dy){return Math.abs(+dx||0)>END_HOLD_CANCEL_PX||Math.abs(+dy||0)>END_HOLD_CANCEL_PX;}
 var api={VERSION:'8.0',STR:STR,TOAST_MS:TOAST_MS,END_HOLD_CANCEL_PX:END_HOLD_CANCEL_PX,END_HOLD_MS:END_HOLD_MS,
 formatHistDate:formatHistDate,toastMs:toastMs,
@@ -10770,7 +10778,7 @@ if(el.id==='cadenceWakeZone')return t('cadenceWake');
 if(el.id==='cadenceTrace')return t('cadenceTrace');
 if(el.id==='btnAskEnd')return t('endHold');
 var a=el.getAttribute&&el.getAttribute('data-action');
-if(a&&ACTION_LABELS[a])return ACTION_LABELS[a][en?1:0];
+if(a&&Object.prototype.hasOwnProperty.call(ACTION_LABELS,a))return ACTION_LABELS[a][en?1:0]; /* v67 proto */
 var txt=(el.textContent||'').replace(/\s+/g,' ').trim();
 if(txt&&txt.length<=40)return txt;
 if(el.title)return el.title;
@@ -10896,7 +10904,7 @@ rmVO2:1,rmMxS:1,rmMxI:1,rmWarmSpd:1,rmCoolSpd:1,rmWarmInc:1,rmCoolInc:1,
 hwMxS:1,hwMnS:1,hwMxI:1,hwMnI:1,rmECW:3};
 function formatField(id,v){
 if(v===null||v===undefined||isNaN(v))return '';
-var dec=FIELD_DECIMALS[id]==null?1:FIELD_DECIMALS[id];
+var dec=Object.prototype.hasOwnProperty.call(FIELD_DECIMALS,id)?FIELD_DECIMALS[id]:1; /* v67 proto */
 var s=Number(v).toFixed(dec);
 if(dec>0)s=s.replace(/\.?0+$/,'');
 return s==='-0'?'0':s;
@@ -11020,7 +11028,7 @@ window.__RUNPRO_V10__={VERSION:'10.0',errors:errors};
 
 
 
-<script id="runpro-v15-integration">(function(){'use strict';var cont=document.querySelector('.massive-time-container'),mq=document.getElementById('cadMarquee'),mqTxt=document.getElementById('cadMarqueeTxt');var gen=0,autoT=null,cleanT=null,mqT=null,lastStatus='';function P(){return AppState.state.profiles[AppState.state.activeP]||{}}function row(){return document.getElementById('cadenceChoiceRow')}function render(){var p=P(),zh=p.lang!=='en',on=window.__runproV56CoachEffective?__runproV56CoachEffective():p.voiceOn!==false;var t=document.getElementById('cadLangTxt');if(t)t.textContent=zh?'中':'EN';var lb=document.getElementById('cadLangBtn'),vb=document.getElementById('cadVoiceBtn');if(lb)lb.setAttribute('aria-label',zh?'語言 English':'Language 中文');if(vb){vb.classList.toggle('off',!on);vb.setAttribute('aria-pressed',String(on));vb.setAttribute('aria-label',zh?(on?'關閉語音':'開啟語音'):(on?'Voice off':'Voice on'));}var w=document.getElementById('cadVoiceWaves'),x=document.getElementById('cadVoiceSlash');if(w)w.style.display=on?'':'none';if(x)x.style.display=on?'none':'';}function down(){return window.__runproV16NeedsRestore?window.__runproV16NeedsRestore():(AppState.state.runStatus==='RUNNING'&&P().beatOn&&(!AudioApp.ctx||AudioApp.ctx.state!=='running'||!AudioApp.isPlaying))} /* v16: gait<4/mute/step-off also restore-first */function restore(){if(window.__runproV6ForceRestore)window.__runproV6ForceRestore('cad-side');}function marquee(txt){if(!mq)return;clearTimeout(mqT);mqTxt.textContent=txt;mq.classList.remove('show');void mq.offsetWidth;var dur=Math.max(3.6,Math.min(5.5,2.2+txt.length*.16));mq.style.setProperty('--v15mq',dur+'s');mq.classList.add('show');var rm=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;mqT=setTimeout(function(){mq.classList.remove('show');},rm?2900:dur*1000+500);}function cleanupChoices(){var app=window.App,r=row();if(!app||!r)return;app.cadenceWakeReturnState=null;r.classList.remove('show','wake-open');r.style.display='';r.style.opacity='';r.style.visibility='';r.style.pointerEvents='';try{app.refreshCadenceOverlay();}catch(e){}}function fadeOut(msg,cleanup){gen++;var g=gen;clearTimeout(autoT);clearTimeout(cleanT);cont.classList.add('v15-hide');['cadLangBtn','cadVoiceBtn','cadenceFloatStage'].forEach(function(id){var e=document.getElementById(id);if(e){e.setAttribute('aria-hidden','true');try{e.inert=true;}catch(err){}}});if(document.activeElement&&cont.contains(document.activeElement)&&document.activeElement.blur)document.activeElement.blur();if(msg)marquee(msg);if(cleanup)cleanT=setTimeout(function(){if(g===gen)cleanupChoices();},520);}function armAuto(){clearTimeout(autoT);autoT=setTimeout(function(){fadeOut(null,true);},6000);}function ensureChoices(){var app=window.App;if(!app||AppState.state.runStatus==='STOPPED')return;var p=P(),st=app.getFabState(p),r=row();if(!r)return;clearTimeout(app.cadenceChoiceFadeTimer);app._cadenceCloseToken=null;app._cadenceClosing=false;if(st!==1)app.cadenceWakeReturnState=st;try{app.refreshCadenceOverlay();}catch(e){}r.classList.remove('wake-open');r.classList.add('show');r.style.display='grid';r.style.opacity='1';r.style.visibility='visible';r.style.pointerEvents='auto';}function wake(){gen++;clearTimeout(autoT);clearTimeout(cleanT);clearTimeout(mqT);if(mq)mq.classList.remove('show');cont.classList.remove('v15-hide');['cadLangBtn','cadVoiceBtn','cadenceFloatStage'].forEach(function(id){var e=document.getElementById(id);if(e){e.removeAttribute('aria-hidden');try{e.inert=false;}catch(err){}}});render();ensureChoices();armAuto();}function act(kind){var p=P(),app=window.App;if(!app)return;if(down()){restore();render();try{VoiceApp._toggleLog.push({at:Date.now(),to:'restore+'+kind,via:'cadence',health:VoiceApp._health});}catch(_e){}}/* v40: restore AND toggle in one tap; v39 ate the toggle forever while needsRestore stayed true */var msg;if(kind==='lang'){p.lang=p.lang==='zh'?'en':'zh';app.saveData();VoiceApp.clear();app.updateI18n();app.setFabMode('NORMAL');msg=(i18n[p.lang]||i18n.zh).mq_lang;}else if(window.__runproV56ToggleCoach){__runproV56ToggleCoach('cadence');var d2=i18n[p.lang]||i18n.zh;msg=(window.__runproV56CoachEffective&&__runproV56CoachEffective())?d2.mq_voice_on:d2.mq_voice_off;app.setFabMode('NORMAL');}else{p.voiceOn=p.voiceOn===false;app.saveData();try{VoiceApp._toggleLog.push({at:Date.now(),to:p.voiceOn?'on':'off',via:'cadence',health:VoiceApp._health});}catch(_e){}if(!p.voiceOn)VoiceApp.clear('toggle-off');else{if(window.__runproV34Revive)window.__runproV34Revive('toggle-on',true);try{AppState.state.minimalVoice=false;VoiceApp.probeVoice(p.lang);}catch(_e){}}app.setFabMode('NORMAL');var d=i18n[p.lang]||i18n.zh;msg=p.voiceOn?d.mq_voice_on:d.mq_voice_off;}if(navigator.vibrate)navigator.vibrate(15);render();fadeOut(msg,false);}function wire(id,kind){var el=document.getElementById(id);if(!el)return;var tm=null,lp=false,rec=false,moved=false,x=0,y=0;window.addEventListener('pointerdown',function(e){if(e.target.closest&&e.target.closest('#'+id))rec=down();},{capture:true});el.addEventListener('pointerdown',function(e){x=e.clientX;y=e.clientY;lp=false;moved=false;tm=setTimeout(function(){lp=true;if(navigator.vibrate)navigator.vibrate(40);restore();if(window.__runproV16Restored)window.__runproV16Restored('cad-side',true);},500);});el.addEventListener('pointermove',function(e){if(Math.hypot(e.clientX-x,e.clientY-y)>18)moved=true;if(tm&&Math.hypot(e.clientX-x,e.clientY-y)>10){clearTimeout(tm);tm=null;}});el.addEventListener('pointerup',function(){if(tm)clearTimeout(tm);tm=null;if(!lp&&!moved)act(kind);lp=false;rec=false;moved=false;});/* v40: rec snapshot no longer eats voice/lang toggle */el.addEventListener('pointerleave',function(){moved=true;if(tm)clearTimeout(tm);tm=null;});el.addEventListener('pointercancel',function(){if(tm)clearTimeout(tm);tm=null;lp=false;rec=false;moved=false;});el.addEventListener('contextmenu',function(e){e.preventDefault();});}wire('cadLangBtn','lang');wire('cadVoiceBtn','voice');var wz=document.getElementById('cadenceWakeZone');if(wz)wz.addEventListener('click',function(){wake();});var r0=row();if(r0)r0.addEventListener('click',function(e){var btn=e.target.closest&&e.target.closest('[data-cadence-offset]');if(!btn)return;e.preventDefault();e.stopPropagation();if(cont.classList.contains('v15-hide')||AppState.state.runStatus==='STOPPED')return;var app=window.App,p=P(),off=Number(btn.dataset.cadenceOffset);var main=btn.querySelector('.cadence-main'),target=main?main.textContent:'';if(!target){try{target=String(app.getCadenceModel(RunAcc.curSpd,RunAcc.curInc,p,off).target);}catch(err){target='';}}var st=app.getFabState(p),ret=app.cadenceWakeReturnState;p.cadenceOffsetPct=off;app.saveData();if(ret!==null&&ret!==1)app.setFabState(p,ret);else if(st===1)app.setFabState(p,2);else app.setFabState(p,st);app.setFabMode('NORMAL');RunAcc.lastGaitBPM=-1;var r=row();r.classList.remove('wake-open');r.classList.add('show');r.style.display='grid';r.style.opacity='1';r.style.visibility='visible';r.style.pointerEvents='auto';if(window.__runproV56OffsetTap)__runproV56OffsetTap(off);var pct=Math.round(off*100),sign=(pct>0?'+':'')+pct+'%',d=i18n[p.lang]||i18n.zh;var msg=(off===0?d.mq_cad_auto:d.mq_cad_off).replace('{s}',sign).replace('{n}',target);if(navigator.vibrate)navigator.vibrate(15);render();fadeOut(msg,true);},true);cont.addEventListener('pointerdown',function(){if(!cont.classList.contains('v15-hide')&&autoT)armAuto();},true);setInterval(function(){render();var st=AppState.state.runStatus;if(st!==lastStatus){lastStatus=st;}},1000);render();window.__RUNPRO_V15__={VERSION:'15.0',render:render,act:act,wake:wake,fadeOut:fadeOut,marquee:marquee,hidden:function(){return cont.classList.contains('v15-hide');}}; /* v30: marquee shared single entry */window.__RUNPRO_V14__=window.__RUNPRO_V15__;})();</script><script id="runpro-v16-integration">
+<script id="runpro-v15-integration">(function(){'use strict';var cont=document.querySelector('.massive-time-container'),mq=document.getElementById('cadMarquee'),mqTxt=document.getElementById('cadMarqueeTxt');var gen=0,autoT=null,cleanT=null,mqT=null,lastStatus='';function P(){return AppState.state.profiles[AppState.state.activeP]||{}}function row(){return document.getElementById('cadenceChoiceRow')}function render(){var p=P(),zh=p.lang!=='en',on=window.__runproV56CoachEffective?__runproV56CoachEffective():p.voiceOn!==false;var t=document.getElementById('cadLangTxt');if(t)t.textContent=zh?'中':'EN';var lb=document.getElementById('cadLangBtn'),vb=document.getElementById('cadVoiceBtn');if(lb)lb.setAttribute('aria-label',zh?'語言 English':'Language 中文');if(vb){vb.classList.toggle('off',!on);vb.setAttribute('aria-pressed',String(on));vb.setAttribute('aria-label',zh?(on?'關閉語音':'開啟語音'):(on?'Voice off':'Voice on'));}var w=document.getElementById('cadVoiceWaves'),x=document.getElementById('cadVoiceSlash');if(w)w.style.display=on?'':'none';if(x)x.style.display=on?'none':'';}function down(){return window.__runproV16NeedsRestore?window.__runproV16NeedsRestore():(AppState.state.runStatus==='RUNNING'&&P().beatOn&&(!AudioApp.ctx||AudioApp.ctx.state!=='running'||!AudioApp.isPlaying))} /* v16: gait<4/mute/step-off also restore-first */function restore(){if(window.__runproV6ForceRestore)window.__runproV6ForceRestore('cad-side');}function marquee(txt){if(!mq)return;clearTimeout(mqT);mqTxt.textContent=txt;mq.classList.remove('show');void mq.offsetWidth;var dur=Math.max(3.6,Math.min(5.5,2.2+txt.length*.16));mq.style.setProperty('--v15mq',dur+'s');mq.classList.add('show');var rm=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;mqT=setTimeout(function(){mq.classList.remove('show');},rm?2900:dur*1000+500);}function cleanupChoices(){var app=window.App,r=row();if(!app||!r)return;app.cadenceWakeReturnState=null;r.classList.remove('show','wake-open');r.style.display='';r.style.opacity='';r.style.visibility='';r.style.pointerEvents='';try{app.refreshCadenceOverlay();}catch(e){}}function fadeOut(msg,cleanup){gen++;var g=gen;clearTimeout(autoT);clearTimeout(cleanT);cont.classList.add('v15-hide');['cadLangBtn','cadVoiceBtn','cadenceFloatStage'].forEach(function(id){var e=document.getElementById(id);if(e){e.setAttribute('aria-hidden','true');try{e.inert=true;}catch(err){}}});if(document.activeElement&&cont.contains(document.activeElement)&&document.activeElement.blur)document.activeElement.blur();if(msg)marquee(msg);if(cleanup)cleanT=setTimeout(function(){if(g===gen)cleanupChoices();},520);}function armAuto(){clearTimeout(autoT);autoT=setTimeout(function(){fadeOut(null,true);},6000);}function ensureChoices(){var app=window.App;if(!app||AppState.state.runStatus==='STOPPED')return;var p=P(),st=app.getFabState(p),r=row();if(!r)return;clearTimeout(app.cadenceChoiceFadeTimer);app._cadenceCloseToken=null;app._cadenceClosing=false;if(st!==1)app.cadenceWakeReturnState=st;try{app.refreshCadenceOverlay();}catch(e){}r.classList.remove('wake-open');r.classList.add('show');r.style.display='grid';r.style.opacity='1';r.style.visibility='visible';r.style.pointerEvents='auto';}function wake(){gen++;clearTimeout(autoT);clearTimeout(cleanT);clearTimeout(mqT);if(mq)mq.classList.remove('show');cont.classList.remove('v15-hide');['cadLangBtn','cadVoiceBtn','cadenceFloatStage'].forEach(function(id){var e=document.getElementById(id);if(e){e.removeAttribute('aria-hidden');try{e.inert=false;}catch(err){}}});render();ensureChoices();armAuto();}function act(kind){var p=P(),app=window.App;if(!app)return;if(down()){restore();render();try{VoiceApp._toggleLog.push({at:Date.now(),to:'restore+'+kind,via:'cadence',health:VoiceApp._health});}catch(_e){}}/* v40: restore AND toggle in one tap; v39 ate the toggle forever while needsRestore stayed true */var msg;if(kind==='lang'){p.lang=p.lang==='zh'?'en':'zh';app.saveData();VoiceApp.clear();app.updateI18n();app.setFabMode('NORMAL');msg=((Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */).mq_lang;}else if(window.__runproV56ToggleCoach){__runproV56ToggleCoach('cadence');var d2=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;msg=(window.__runproV56CoachEffective&&__runproV56CoachEffective())?d2.mq_voice_on:d2.mq_voice_off;app.setFabMode('NORMAL');}else{p.voiceOn=p.voiceOn===false;app.saveData();try{VoiceApp._toggleLog.push({at:Date.now(),to:p.voiceOn?'on':'off',via:'cadence',health:VoiceApp._health});}catch(_e){}if(!p.voiceOn)VoiceApp.clear('toggle-off');else{if(window.__runproV34Revive)window.__runproV34Revive('toggle-on',true);try{AppState.state.minimalVoice=false;VoiceApp.probeVoice(p.lang);}catch(_e){}}app.setFabMode('NORMAL');var d=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;msg=p.voiceOn?d.mq_voice_on:d.mq_voice_off;}if(navigator.vibrate)navigator.vibrate(15);render();fadeOut(msg,false);}function wire(id,kind){var el=document.getElementById(id);if(!el)return;var tm=null,lp=false,rec=false,moved=false,x=0,y=0;window.addEventListener('pointerdown',function(e){if(e.target.closest&&e.target.closest('#'+id))rec=down();},{capture:true});el.addEventListener('pointerdown',function(e){x=e.clientX;y=e.clientY;lp=false;moved=false;tm=setTimeout(function(){lp=true;if(navigator.vibrate)navigator.vibrate(40);restore();if(window.__runproV16Restored)window.__runproV16Restored('cad-side',true);},500);});el.addEventListener('pointermove',function(e){if(Math.hypot(e.clientX-x,e.clientY-y)>18)moved=true;if(tm&&Math.hypot(e.clientX-x,e.clientY-y)>10){clearTimeout(tm);tm=null;}});el.addEventListener('pointerup',function(){if(tm)clearTimeout(tm);tm=null;if(!lp&&!moved)act(kind);lp=false;rec=false;moved=false;});/* v40: rec snapshot no longer eats voice/lang toggle */el.addEventListener('pointerleave',function(){moved=true;if(tm)clearTimeout(tm);tm=null;});el.addEventListener('pointercancel',function(){if(tm)clearTimeout(tm);tm=null;lp=false;rec=false;moved=false;});el.addEventListener('contextmenu',function(e){e.preventDefault();});}wire('cadLangBtn','lang');wire('cadVoiceBtn','voice');var wz=document.getElementById('cadenceWakeZone');if(wz)wz.addEventListener('click',function(){wake();});var r0=row();if(r0)r0.addEventListener('click',function(e){var btn=e.target.closest&&e.target.closest('[data-cadence-offset]');if(!btn)return;e.preventDefault();e.stopPropagation();if(cont.classList.contains('v15-hide')||AppState.state.runStatus==='STOPPED')return;var app=window.App,p=P(),off=Number(btn.dataset.cadenceOffset);var main=btn.querySelector('.cadence-main'),target=main?main.textContent:'';if(!target){try{target=String(app.getCadenceModel(RunAcc.curSpd,RunAcc.curInc,p,off).target);}catch(err){target='';}}var st=app.getFabState(p),ret=app.cadenceWakeReturnState;p.cadenceOffsetPct=off;app.saveData();if(ret!==null&&ret!==1)app.setFabState(p,ret);else if(st===1)app.setFabState(p,2);else app.setFabState(p,st);app.setFabMode('NORMAL');RunAcc.lastGaitBPM=-1;var r=row();r.classList.remove('wake-open');r.classList.add('show');r.style.display='grid';r.style.opacity='1';r.style.visibility='visible';r.style.pointerEvents='auto';if(window.__runproV56OffsetTap)__runproV56OffsetTap(off);var pct=Math.round(off*100),sign=(pct>0?'+':'')+pct+'%',d=(Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */;var msg=(off===0?d.mq_cad_auto:d.mq_cad_off).replace('{s}',sign).replace('{n}',target);if(navigator.vibrate)navigator.vibrate(15);render();fadeOut(msg,true);},true);cont.addEventListener('pointerdown',function(){if(!cont.classList.contains('v15-hide')&&autoT)armAuto();},true);setInterval(function(){render();var st=AppState.state.runStatus;if(st!==lastStatus){lastStatus=st;}},1000);render();window.__RUNPRO_V15__={VERSION:'15.0',render:render,act:act,wake:wake,fadeOut:fadeOut,marquee:marquee,hidden:function(){return cont.classList.contains('v15-hide');}}; /* v30: marquee shared single entry */window.__RUNPRO_V14__=window.__RUNPRO_V15__;})();</script><script id="runpro-v16-integration">
 (function(){'use strict';
 /* v16 tap-restore priority. Window-capture pointerdown snapshots
    needsRestore BEFORE v6 forceRestore mutates gait to 4, so the
@@ -11066,7 +11074,7 @@ var mq=document.getElementById('cadMarquee'),mqTxt=document.getElementById('cadM
 if(!cont||!mq||!mqTxt)return;
 if(!cont.classList.contains('v15-hide'))return; /* row visible: sound+flash+icons are the feedback; never overlay choices */
 var now=Date.now();if(now-lastMqAt<MQ_THROTTLE_MS)return;lastMqAt=now;
-var p=P(),d=(typeof i18n!=='undefined'&&(i18n[p.lang]||i18n.zh))||{};
+var p=P(),d=(typeof i18n!=='undefined'&&((Object.prototype.hasOwnProperty.call(i18n,p.lang)?i18n[p.lang]:i18n.zh) /* v67 proto */))||{};
 var txt=d.mq_restored||(p.lang==='en'?'Cadence restored':'\u7bc0\u594f\u5df2\u6062\u5fa9');
 clearTimeout(mqT);mqTxt.textContent=txt;
 mq.classList.remove('show');void mq.offsetWidth;
@@ -11742,7 +11750,7 @@ function fmtMin(m){m=Math.max(0,Math.round(m));return String(Math.floor(m/60)).p
 function shortName(f){var n=(f&&f.product&&typeof f.product==='object')?f.product[lang()]:String((f&&f.product)||'');
  return String(n).split(' ')[0].slice(0,18);}
 function defaultPreset(cat){ /* common default, shown instead of red unset */
- try{var db=FUEL_DB[cat]||[];var doseKey=cat==='GEL'?'carbs':cat==='BCAA'?'bcaa':'mineral';
+ try{var db=(Object.prototype.hasOwnProperty.call(FUEL_DB,cat)?FUEL_DB[cat]:[]) /* v67 proto */;var doseKey=cat==='GEL'?'carbs':cat==='BCAA'?'bcaa':'mineral';
   var target=cat==='GEL'?25:cat==='BCAA'?5:1;
   var best=null,bd=1e9;db.forEach(function(pr){var d=Math.abs((+pr[doseKey]||0)-target);
     if((+pr[doseKey]||0)>0&&d<bd){bd=d;best=pr;}});
@@ -11903,7 +11911,7 @@ function refreshSettings(){
      +v.type+':'+v.min+'">'+esc(t('cancelVeto'))+'</button></div>';}).join('')
    +'</div>';}
  html+=CATS.map(function(cat){
-  return '<div class="v22-fuel-row"><svg aria-hidden="true"><use href="'+ICON[cat]+'"></use></svg>'
+  return '<div class="v22-fuel-row"><svg aria-hidden="true"><use href="'+(Object.prototype.hasOwnProperty.call(ICON,cat)?ICON[cat]:'')+'"></use></svg> /* v67 proto */'
    +'<button type="button" class="v22-name-btn" data-v22-product="'+cat+'" aria-label="'+catName(cat)+' '+t('product')+'"><span class="v22-fuel-name">'+catName(cat)+'</span></button>'
    +'<button type="button" class="v22-switch'+(f.on[cat]?' on':'')+'" role="switch" aria-checked="'+f.on[cat]
    +'" aria-label="'+t('switchAria').replace('{c}',catName(cat))+'" data-v22-switch="'+cat+'"><span></span></button>'
@@ -11933,7 +11941,7 @@ function removeSystem(cat,fromMin){var pl=plans(),n=0;Object.keys(pl).forEach(fu
 var productMode=null;
 function openProduct(cat){
  var app=window.App;if(!app)return;productMode=cat;
- var preset=presetOf(cat);app.fmState.tab=TAB[cat];
+ var preset=presetOf(cat);app.fmState.tab=Object.prototype.hasOwnProperty.call(TAB,cat)?TAB[cat]:'gel'; /* v67 proto */
  if(preset){app.fmState.brand=preset.brand;app.fmState.product=preset.product;
   app.fmState.vesselId=preset.vesselId||'cup';app.fmState.mult=preset.mult==null?1:preset.mult;}
  app.openFuelingModal(-2,null);
@@ -12276,7 +12284,7 @@ var pendingAdd=null;
 function openAddPanel(min,cat,mode){
  pendingAdd={min:min,cat:cat,mode:mode};
  var app=window.App;if(!app)return;
- app.fmState.tab=TAB[cat];app.openFuelingModal(min,null);}
+ app.fmState.tab=Object.prototype.hasOwnProperty.call(TAB,cat)?TAB[cat]:'gel'; /* v67 proto */app.openFuelingModal(min,null);}
 function minuteMenuSpec(min){
  var f=fp(),sysN=systemCount();
  var anyOn=CATS.some(function(c){return f.on[c];});
@@ -12610,7 +12618,7 @@ function deleteEntry(min,idx,fate){
      save();refreshSettings();updateCarry();}:null);}
 function editEntry(p){
  var app=window.App;if(!app)return;
- app.fmState.tab=TAB[p.f.type];
+ app.fmState.tab=Object.prototype.hasOwnProperty.call(TAB,p.f.type)?TAB[p.f.type]:'gel'; /* v67 proto */
  app.openFuelingModal(p.min,p.f);
  app.pendingFuelPrompt=null; /* edit is not a scheduled prompt: never execute */
  app._v20Edit={min:p.min,idx:p.idx};
@@ -12675,7 +12683,7 @@ function wrap(){
    var isAdd=targetMin>=0&&!scheduledItem&&!productMode;
    if(isAdd)app._v20Edit=null; /* cancelled edit must not hijack next add */
    if(isAdd){if(pendingAdd&&pendingAdd.min===targetMin)
-       app.fmState.tab=TAB[pendingAdd.cat]; /* menu chose the category */
+       app.fmState.tab=Object.prototype.hasOwnProperty.call(TAB,pendingAdd.cat)?TAB[pendingAdd.cat]:'gel'; /* v67 proto */ /* menu chose the category */
      else{pendingAdd={min:targetMin,cat:'GEL',
          mode:systemCount()?'single':'fill'};
        app.fmState.tab='gel';}} /* never inherit last tab */
@@ -12960,7 +12968,7 @@ function showInterruption(gapMs){
   AppState.state.runStatus='PAUSED';try{RunAcc.lastPauseMs=Date.now();window.__runproV34LastPauseAt=Date.now();}catch(e){}
   try{VoiceApp.interruptVoice('interruption');}catch(e){} /* v63: PAUSED first, keep safety stash */
   try{app.forceEvictModals();}catch(e){}
-  var prof=AppState.state.profiles[AppState.state.activeP]||{},d=i18n[prof.lang]||i18n.zh;
+  var prof=AppState.state.profiles[AppState.state.activeP]||{},d=(Object.prototype.hasOwnProperty.call(i18n,prof.lang)?i18n[prof.lang]:i18n.zh) /* v67 proto */;
   var mins=Math.floor(gapMs/60000),secs=Math.floor(gapMs%60000/1000),now=Date.now();
   var intText=$('intText');
   if(intText)intText.textContent=prof.lang==='zh'
@@ -13042,7 +13050,7 @@ function reconcileSummary(app){
       var stored=Array.isArray(x.zones)?x.zones:[0,0,0,0,0],maxDiff=0,i;
       for(i=0;i<5;i++)maxDiff=Math.max(maxDiff,Math.abs(zs[i]-(stored[i]||0)));
       if(maxDiff>1){x.zones=zs.map(function(v){return +v.toFixed(1);});
-        var d=i18n[prof.lang]||i18n.zh;
+        var d=(Object.prototype.hasOwnProperty.call(i18n,prof.lang)?i18n[prof.lang]:i18n.zh) /* v67 proto */;
         for(i=0;i<5;i++){var el=document.querySelector('[data-bind="sumz'+(i+1)+'"]'); /* v62: DOM has data-bind, no id */
           if(el&&d.zones){var _zs=Math.round((Number(x.zones[i])||0)*60);
             el.textContent=d.zones[i]+' '+(_zs<60?_zs+' '+(lang()==='en'?'s':'秒'):Math.round(_zs/60)+' '+(d.unit_min||'分鐘'));}}}
@@ -13433,6 +13441,65 @@ function nextSide(){var rs=window.__runproV6RecentFlashSides;
 function sideOf(idx){return ((idx%2)+2)%2===0?'left':'right';} /* flash parity only; v30 accent is 3-beat */
 var accentMod=0;
 function isAccent(idx){return ((idx%3)+3)%3===accentMod;}
+/* ---- v68 beat-squeeze fix ----
+   Device v66 forceLog: anchor+scheduler ran BEFORE clock verify, verify
+   failed, a second ctx was recreated and re-anchored; beatsScheduled grew
+   +5/+6/+5 during the unverified window and the first seconds mashed.
+   Fixes: single recovery generation, no scheduling until the ctx clock is
+   observed advancing with performance.now, min beat spacing (monotonic
+   ctxTime), late beats dropped never clamped, phase-keep re-anchor that
+   skips missed beats instead of bursting. */
+var v68Gen=0,v68AttemptPromise=null,v68Timeline=[];
+var v68Stats={droppedLate:0,droppedSpacing:0,droppedUnverified:0,cancels:0,
+ minCtxSpacingMs:null,lastSpacingMs:null,lastCtxTime:null,lastCtx:null,
+ verified:false,verifyCount:0,freezeCount:0,coalesced:0,staleGen:0,mappingFallback:0,droppedDuplicate:0};
+var v68LiveIdx={};
+var v68Sample={ctx:null,t:null,perf:0};
+function v68Log(e){e.at=Date.now();v68Timeline.push(e);
+ if(v68Timeline.length>80)v68Timeline.splice(0,v68Timeline.length-80);return e;}
+function v68ClockSample(){
+ var ctx=A.ctx,now=performance.now();
+ if(!ctx||ctx.state!=='running'){v68Stats.verified=false;
+  v68Sample={ctx:ctx,t:ctx?ctx.currentTime:null,perf:now};return false;}
+ if(v68Sample.ctx!==ctx){v68Stats.verified=false;v68Stats.lastCtxTime=null;v68Stats.lastCtx=null;
+  v68Sample={ctx:ctx,t:ctx.currentTime,perf:now};
+  if(scheduledNodes.length){var c0=scheduledNodes.filter(function(n){return n.atPerf>now;}).length;
+   if(c0){v68Stats.cancels+=c0;cancelFutureNotes(now);}}
+  return false;}
+ var dPerf=now-v68Sample.perf,dCtx=(ctx.currentTime-v68Sample.t)*1000;
+ if(dPerf>=50){
+  if(dCtx<5){ /* running-but-frozen clock: beats queued here would burst on thaw */
+   if(v68Stats.verified){v68Stats.freezeCount++;
+    v68Log({gen:v68Gen,action:'clock-frozen',steps:['clock-frozen'],ctxState:ctx.state,
+     ctxTime:+ctx.currentTime.toFixed(3),beatsScheduled:counters.beatsScheduled});}
+   v68Stats.verified=false;
+   if(scheduledNodes.length){var c1=scheduledNodes.filter(function(n){return n.atPerf>now;}).length;
+    if(c1){v68Stats.cancels+=c1;cancelFutureNotes(now);}}
+   v68Sample={ctx:ctx,t:ctx.currentTime,perf:now};return false;}
+  var ratio=dCtx/dPerf;
+  if(ratio>=0.5&&ratio<=1.5){if(!v68Stats.verified){v68Stats.verified=true;v68Stats.verifyCount++;}}
+  else v68Stats.verified=false;
+  v68Sample={ctx:ctx,t:ctx.currentTime,perf:now};
+ }
+ return v68Stats.verified;
+}
+function v68ResumeGrid(steps){
+ var now=performance.now();
+ if(grid.active){ /* phase keep: same anchor, skip missed, no burst */
+  if(scheduledNodes.length){var c=scheduledNodes.filter(function(n){return n.atPerf>now;}).length;
+   if(c)v68Stats.cancels+=c;cancelFutureNotes(now);}
+  var nextIdx=Math.ceil(beatFloatAt(now+Math.min(120,beatMs()*0.35)));
+  if(nextIdx-1>grid.lastScheduled)grid.lastScheduled=nextIdx-1;
+  if(nextIdx-1>grid.lastFlashed)grid.lastFlashed=nextIdx-1;
+  if(steps)steps.push('phase-keep');
+ }else{anchorGrid(nextSide(),90,grid.bpm||A.bpm||120);if(steps)steps.push('anchor');}
+}
+window.__runproV68BeatDebug=function(){
+ var st=Object.assign({},v68Stats);delete st.lastCtx;
+ return{layer:'v68',gen:v68Gen,beatTimeline:v68Timeline.slice(),beatStats:st,
+  grid:{active:!!grid.active,bpm:grid.bpm,anchorBeat:grid.anchorBeat,
+   anchorPerf:Math.round(grid.anchorPerf),lastScheduled:grid.lastScheduled,
+   lastFlashed:grid.lastFlashed}};};
 function anchorGrid(nextSide,delayMs,bpm){
  var now=performance.now();
  /* v46: re-anchor MUST cancel the 900ms lookahead nodes of the old
@@ -13465,39 +13532,68 @@ function cancelFutureNotes(afterPerf){
    if(n.idx<=grid.lastScheduled&&n.atPerf>performance.now())grid.lastScheduled=Math.min(grid.lastScheduled,n.idx-1);}
   else keep.push(n);});
  scheduledNodes=keep;
+ /* v68: spacing floor is measured from the last beat that was NOT
+    cancelled (sounded or still queued), never from a cancelled one */
+ try{var mx=null;keep=keep.filter(function(n){return !n.ctx||n.ctx===A.ctx;});
+  scheduledNodes=keep;
+  keep.forEach(function(n){if(n.ctxTime!=null&&(mx==null||n.ctxTime>mx))mx=n.ctxTime;});
+  v68Stats.lastCtxTime=mx;if(mx==null)v68Stats.lastCtx=null;}catch(e){}
 }
 function ctxTimeForPerf(perf){
  var ctx=A.ctx;if(!ctx)return 0;
+ var simple=ctx.currentTime+(perf-performance.now())/1000;
  try{if(ctx.getOutputTimestamp){var ts=ctx.getOutputTimestamp();
-  if(ts&&isFinite(ts.contextTime)&&isFinite(ts.outputTime)&&ts.outputTime>0)
-   return ts.contextTime+(perf-ts.outputTime)/1000;}}catch(e){}
- var lat=(ctx.outputLatency||ctx.baseLatency||0);
- return ctx.currentTime+(perf-performance.now())/1000; /* v32 latency subtraction scheduled beats in the past */
+  if(ts&&isFinite(ts.contextTime)&&isFinite(ts.outputTime)&&ts.outputTime>0){
+   var t=ts.contextTime+(perf-ts.outputTime)/1000;
+   /* v68: stale outputTimestamp after resume/recreate can map beats
+      far into the past/future and mash them; trust it only within
+      a sane latency window of the simple 1:1 mapping */
+   if(t-simple>=-0.3&&t-simple<=0.1)return t;
+   v68Stats.mappingFallback++;return simple;}}}catch(e){}
+ return simple;
 }
 function scheduleBeat(idx){
  var ctx=A.ctx;if(!ctx||ctx.state!=='running')return false;
+ /* v68: never schedule on an unverified (frozen/lagging) ctx clock;
+    the beat is not consumed, the scheduler retries and skips missed */
+ if(!v68ClockSample()){v68Stats.droppedUnverified++;return false;}
  var atPerf=beatPerf(idx),t=ctxTimeForPerf(atPerf);
- if(t<ctx.currentTime-0.03){counters.droppedLateBeats++;return false;} /* v46: late beats are DROPPED, never clamped onto now (clamping stacked several beats at one instant = mashed cadence) */
+ /* v68: same beat index with a live (uncancelled) node never schedules twice */
+ var live=v68LiveIdx[idx];
+ if(live&&live.ctx===ctx&&live.atPerf>performance.now()-50){
+  v68Stats.droppedDuplicate++;return true;}
+ if(t<ctx.currentTime-0.001){counters.droppedLateBeats++;v68Stats.droppedLate++;
+  return true;} /* v68 late beat DROPPED, never clamped onto now */
+ if(v68Stats.lastCtx===ctx&&v68Stats.lastCtxTime!=null){
+  var spacingMs=(t-v68Stats.lastCtxTime)*1000,minMs=0.75*beatMs();
+  if(spacingMs<minMs){v68Stats.droppedSpacing++;v68Stats.lastSpacingDrop={idx:idx,spacingMs:Math.round(spacingMs),minMs:Math.round(minMs),t:+t.toFixed(3),lastCtxTime:+v68Stats.lastCtxTime.toFixed(3),atPerf:Math.round(atPerf)};return true;} /* consumed, no retry burst */
+  v68Stats.lastSpacingMs=Math.round(spacingMs);
+  if(v68Stats.minCtxSpacingMs==null||spacingMs<v68Stats.minCtxSpacingMs)
+   v68Stats.minCtxSpacingMs=Math.round(spacingMs);
+ }
  var accent=isAccent(idx); /* v30 dong-dong-DA, rotates feet */
  var osc=ctx.createOscillator(),env=ctx.createGain();
  osc.connect(env);env.connect(A.duckGain);
  osc.type='sine';osc.frequency.value=accent?500:1000;
  var peak=1.0; /* v30 beat always 100%, accent is pitch */
- env.gain.setValueAtTime(0,Math.max(t,ctx.currentTime));
- env.gain.linearRampToValueAtTime(peak,Math.max(t,ctx.currentTime)+0.005);
- env.gain.exponentialRampToValueAtTime(0.001,Math.max(t,ctx.currentTime)+0.05); /* v33 old envelope: exp decay to 0.001 at +50ms */
- osc.start(Math.max(t,ctx.currentTime));osc.stop(Math.max(t,ctx.currentTime)+0.06); /* v33 old envelope: stop at +60ms */
- scheduledNodes.push({idx:idx,env:env,atPerf:atPerf});
- if(scheduledNodes.length>64)scheduledNodes=scheduledNodes.filter(function(n){return n.atPerf>performance.now()-500;});
+ env.gain.setValueAtTime(0,t);
+ env.gain.linearRampToValueAtTime(peak,t+0.005);
+ env.gain.exponentialRampToValueAtTime(0.001,t+0.05);
+ osc.start(t);osc.stop(t+0.06);
+ scheduledNodes.push({idx:idx,env:env,atPerf:atPerf,ctxTime:t,ctx:ctx});
+ if(scheduledNodes.length>64)scheduledNodes=scheduledNodes.filter(function(n){return n.ctx===ctx&&n.atPerf>performance.now()-500;});
+ v68Stats.lastCtx=ctx;v68Stats.lastCtxTime=t;v68LiveIdx[idx]={ctx:ctx,atPerf:atPerf};
+ if(idx%64===0)Object.keys(v68LiveIdx).forEach(function(k){if(+k<idx-64)delete v68LiveIdx[k];});
  counters.beatsScheduled++;
  A.beatCount=((idx+1-accentMod)%3+3)%3;A.nextNoteTime=t;
- if(window.__runproV29BeatHook)try{window.__runproV29BeatHook({idx:idx,side:sideOf(idx),freq:osc.frequency.value,accent:accent,peak:peak,atPerf:atPerf,ctxTime:t,attackMs:5,decayMs:50,stopMs:60,type:osc.type}); /* v33 envelope exposed */}catch(e){}
+ if(window.__runproV29BeatHook)try{window.__runproV29BeatHook({idx:idx,side:sideOf(idx),freq:osc.frequency.value,accent:accent,peak:peak,atPerf:atPerf,ctxTime:t,attackMs:5,decayMs:50,stopMs:60,type:osc.type,gen:v68Gen,verified:true});}catch(e){}
  return true;
 }
 function schedulerTick(){
  schedTimer=null;
  var st=status();
  if(grid.active&&st==='RUNNING'&&!AppState.state.isTimeWarping){
+  v68ClockSample(); /* v68 freeze/verify detection before any scheduling */
   var now=performance.now();
   if(beatPerf(grid.lastScheduled)>now+2000)grid.lastScheduled=Math.ceil(beatFloatAt(now))-1; /* v34 clock-jump guard */
   var look=document.hidden?2000:900; /* v32 lookahead survives voice/main-thread jank */
@@ -13557,6 +13653,11 @@ function needRecovery(){
 }
 function attemptRecovery(reason,gesture){
  if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ev('recover.deferred_voice',reason);try{window.__runproV64NotePendingRecovery&&__runproV64NotePendingRecovery(reason);}catch(e){}try{window.__runproCtxLog&&__runproCtxLog('attemptRecovery-deferred-voice',{reason:reason||'',gesture:!!gesture});}catch(e){}return Promise.resolve(false);} /* v58+v64 pending */
+ /* v68 single recovery generation: force-on in flight owns recovery;
+    concurrent attempts coalesce onto one promise (no parallel recreate) */
+ if(typeof v64InFlight!=='undefined'&&v64InFlight){v68Stats.coalesced++;return Promise.resolve(false);}
+ if(v68AttemptPromise){v68Stats.coalesced++;return v68AttemptPromise;}
+ var v68AttemptGen=v68Gen;
  counters.recoveryAttempts++;
  assertSession();
  var p=profile();
@@ -13583,8 +13684,9 @@ function attemptRecovery(reason,gesture){
  if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}
  ensureScheduler();
  var t0=A.ctx?A.ctx.currentTime:0;
- return new Promise(function(resolve){
+ var v68Promise=new Promise(function(resolve){
   setTimeout(function(){
+   if(v68AttemptGen!==v68Gen){v68Stats.staleGen++;resolve(false);return;} /* v68 superseded by force-on */
    if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ev('recover.delayed_deferred_voice',reason);try{window.__runproCtxLog&&__runproCtxLog('attemptRecovery-delayed-deferred-voice',{reason:reason||''});}catch(e){}resolve(false);return;} /* v58 recheck before recreate */
    var ok=!beatWanted()||(ctxHealthy()&&A.ctx.currentTime>t0+0.001&&A.isPlaying&&!A.isBeatMuted);
    if(!ok&&A.ctx&&(A.ctx.state!=='running'||(window.__runproV64CtxFrozen&&__runproV64CtxFrozen()))){
@@ -13592,12 +13694,16 @@ function attemptRecovery(reason,gesture){
        recreated on the FIRST failed verify (was attempt>=2, and
        suspended/frozen never recreated). Grid untouched: phase survives. */
     try{if(window.__runproV64RecreateCtx)__runproV64RecreateCtx([]);else{var old=A.ctx;A.unlock();if(old&&old!==A.ctx&&old.close)old.close().catch(function(){});counters.ctxRecreated++;}}catch(e){}
-    setTimeout(function(){resolve(!beatWanted()||ctxHealthy());},180);
+    setTimeout(function(){if(v68AttemptGen!==v68Gen){v68Stats.staleGen++;resolve(false);return;}
+     resolve(!beatWanted()||ctxHealthy());},180);
     return;
    }
    resolve(ok);
   },gesture?120:200);
  });
+ v68AttemptPromise=v68Promise;
+ v68Promise.then(function(){if(v68AttemptPromise===v68Promise)v68AttemptPromise=null;});
+ return v68Promise;
 }
 function flashStale(){
  var p=profile();if(!p.stepOn||status()!=='RUNNING'||document.hidden)return false;
@@ -13612,6 +13718,7 @@ function scheduleNextRecovery(reason){
 }
 function runRecovery(reason,gesture){
  if(status()!=='RUNNING'){state='OK';attempt=0;return Promise.resolve(true);}
+ if(typeof v64InFlight!=='undefined'&&v64InFlight){v68Stats.coalesced++;return Promise.resolve(false);} /* v68 force owns recovery */
  if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ /* v58: no gesture exception */ try{window.__runproCtxLog&&__runproCtxLog('runRecovery-deferred-voice',{reason:reason||'',gesture:!!gesture});}catch(e){}
   /* During voice: at most one early attempt (handled in onVoiceStart);
      do not fight speech for the audio session. Voice end re-runs this. */
@@ -13744,6 +13851,8 @@ function v64RecreateCtx(steps){
  var ok=false;try{ok=!!A.unlock();}catch(e){}
  if(old&&old!==A.ctx&&old.close){try{var cp=old.close();if(cp&&cp.catch)cp.catch(function(){});}catch(e){}}
  counters.ctxRecreated++;v64Hits.recreated++;
+ v68Stats.verified=false;v68Stats.lastCtxTime=null;v68Stats.lastCtx=null;
+ v68Sample={ctx:A.ctx,t:A.ctx?A.ctx.currentTime:null,perf:performance.now()}; /* v68 new clock unverified */
  steps.push('recreate:'+(ok&&A.ctx?A.ctx.state:'fail'));
  v64CtxSample={t:A.ctx?A.ctx.currentTime:null,advanceAt:Date.now()};
  return !!(ok&&A.ctx);}
@@ -13758,8 +13867,12 @@ function v64SetGait4(source){
  A.isBeatMuted=false;}
 function v64ExecuteForceOn(entry,source){
  var steps=entry.steps;
+ var gen=++v68Gen;entry.gen=gen; /* v68: supersedes any parallel recovery */
+ var tl=v68Log({gen:gen,source:source||'',action:'force-on',steps:steps,
+  beatsScheduled:counters.beatsScheduled,ctxState:A.ctx?A.ctx.state:null,
+  ctxTime:A.ctx?+A.ctx.currentTime.toFixed(3):null});
  v64SetGait4(source);steps.push('gait4');
- try{cancelFutureNotes(performance.now());}catch(e){}
+ try{cancelFutureNotes(performance.now());}catch(e){} /* v68 cancel unheard lookahead */
  var recreated=false;
  if(!A.ctx||A.ctx.state==='interrupted'||A.ctx.state==='closed'){
   recreated=v64RecreateCtx(steps);}
@@ -13769,43 +13882,54 @@ function v64ExecuteForceOn(entry,source){
  else if(window.__runproV64CtxFrozen()){
   steps.push('frozen-running');recreated=v64RecreateCtx(steps);}
  else steps.push('ctx-running');
- anchorGrid(nextSide(),90,grid.bpm||A.bpm||120);steps.push('anchor');
- A.isPlaying=true;A.isArmed=true;A.gunFired=true;
- if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}
- ensureScheduler();steps.push('scheduler');
  state='RECOVERING';
+ /* v68: verify the ctx clock is advancing BEFORE anchor/scheduler.
+    v66 device log anchored+schedulerd first, then recreated: the beats
+    queued on the unverified clock mashed into the first seconds. */
  var t0=A.ctx?A.ctx.currentTime:0,beats0=counters.beatsScheduled;
- setTimeout(function(){
-  var ok=!!(A.ctx&&A.ctx.state==='running'&&A.ctx.currentTime>t0+0.001&&A.isPlaying&&!A.isBeatMuted);
-  entry.verify={ok:ok,ctxState:A.ctx?A.ctx.state:null,
+ function finish(ok,escalated){
+  entry.verify={ok:ok,escalated:!!escalated,gen:gen,
+   ctxState:A.ctx?A.ctx.state:null,
    ctxAdvanced:!!(A.ctx&&A.ctx.currentTime>t0+0.001),
    beatsScheduled:counters.beatsScheduled-beats0,recreated:recreated};
+  tl.verify=entry.verify;tl.beatsAfter=counters.beatsScheduled;
   if(ok){state='OK';attempt=0;v64Unverified=false;v64ReturnSnap=null;
-   v64Hits.verified++;entry.decision='force-on-verified';}
-  else if(!recreated&&!v64VoiceActive()&&status()==='RUNNING'){
-   /* resume did not take: escalate to recreate once, verify again */
-   steps.push('verify-failed-escalate');v64RecreateCtx(steps);
-   anchorGrid(nextSide(),90,grid.bpm||A.bpm||120);
-   A.isPlaying=true;A.isArmed=true;A.gunFired=true;
-   if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}ensureScheduler();
-   var t1=A.ctx?A.ctx.currentTime:0;
-   setTimeout(function(){
-    var ok2=!!(A.ctx&&A.ctx.state==='running'&&A.ctx.currentTime>t1+0.001&&A.isPlaying);
-    entry.verify={ok:ok2,escalated:true,ctxState:A.ctx?A.ctx.state:null,
-     ctxAdvanced:!!(A.ctx&&A.ctx.currentTime>t1+0.001)};
-    if(ok2){state='OK';attempt=0;v64Unverified=false;v64ReturnSnap=null;
-     v64Hits.verified++;entry.decision='force-on-verified-after-recreate';}
-    else{state='NEEDS_GESTURE';v64Hits.verifyFailed++;
-     entry.decision='force-on-verify-failed';attempt=1;
-     scheduleNextRecovery('v64-force-verify');}
-    entry.after=v64Snap();v64InFlight=false;
-   },350);
-   return;}
+   v64Hits.verified++;
+   entry.decision=escalated?'force-on-verified-after-recreate':'force-on-verified';}
   else{state='NEEDS_GESTURE';v64Hits.verifyFailed++;
    entry.decision='force-on-verify-failed';attempt=1;
    scheduleNextRecovery('v64-force-verify');}
   entry.after=v64Snap();v64InFlight=false;
- },300);
+ }
+ function startBeats(escalated){
+  steps.push('verify-ok');
+  v68ResumeGrid(steps); /* phase-keep or anchor, only now */
+  A.isPlaying=true;A.isArmed=true;A.gunFired=true;
+  if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}
+  ensureScheduler();steps.push('scheduler');
+  finish(true,escalated);
+ }
+ function poll(escalated,deadline){
+  setTimeout(function(){
+   if(gen!==v68Gen){v68Stats.staleGen++;steps.push('stale-gen');
+    entry.after=v64Snap();v64InFlight=false;return;}
+   if(v64VoiceActive()&&status()==='RUNNING'){
+    /* voice started mid-verify: zero further ctx ops, queue the force */
+    steps.push('deferred-voice-midverify');
+    v64PendingForce={at:Date.now(),source:source||''};
+    v64Hits.deferredVoice++;entry.decision='deferred-voice-pending';
+    entry.after=v64Snap();v64InFlight=false;return;}
+   var ok=!!(A.ctx&&A.ctx.state==='running'&&A.ctx.currentTime>t0+0.001&&
+    v68ClockSample()&&!A.isBeatMuted);
+   if(ok){startBeats(escalated);return;}
+   if(Date.now()<deadline){poll(escalated,deadline);return;}
+   if(!recreated&&!escalated&&status()==='RUNNING'){
+    steps.push('verify-failed-escalate');recreated=v64RecreateCtx(steps);
+    t0=A.ctx?A.ctx.currentTime:0;poll(true,Date.now()+450);return;}
+   finish(false,escalated);
+  },60);
+ }
+ poll(false,Date.now()+360);
 }
 function v64ForceOn(source){
  var entry=v64Push({at:Date.now(),source:source||'',action:'force-on',
@@ -13916,7 +14040,7 @@ A.hardReset=function(){counters.legacyDelegated++;
  if(status()==='RUNNING'){attempt=0;runRecovery('hardReset',false);}
  else if(A.ctx&&A.ctx.state!=='running'&&!(window.__runproVoiceActive&&__runproVoiceActive())){assertSession();try{var p=A.ctx.resume();if(p&&p.catch)p.catch(function(){});}catch(e){}}};
 A.recoverAfterBackground=function(gesture){attempt=0;return runRecovery('background',!!gesture);};
-A.reAnchor=function(){if(status()==='RUNNING')anchorGrid('left',70,grid.bpm);};
+A.reAnchor=function(){if(status()==='RUNNING')v68ResumeGrid(null);}; /* v68 phase-keep, no phase jump */
 A.armSync=function(side){A.isArmed=true;try{window.__runproBeatIntent=true;}catch(e){}
  anchorGrid(side==='right'?'right':'left',80,grid.bpm||A.bpm||120);A.isPlaying=true;ensureScheduler();};
 A.getVisualPhase=function(){if(!grid.active)return null;
@@ -13972,7 +14096,7 @@ watchTimer=setInterval(function(){
   var st=status();
   if(st!==lastStatus){ev('status',lastStatus+'->'+st);
    if(st==='RUNNING'){attempt=0;
-    if(grid.active&&performance.now()-grid.lastFlashAt>2500&&grid.lastFlashAt>0)anchorGrid(nextSide(),90,grid.bpm);
+    if(grid.active&&performance.now()-grid.lastFlashAt>2500&&grid.lastFlashAt>0)v68ResumeGrid(null); /* v68 phase-keep */
     runRecovery('status-running',false);}
    if(st==='PAUSED'||st==='STOPPED'){speaking=false;grid.active=false;cancelFutureNotes(performance.now());
     if(beatYield){beatYield=null;logBeatYield('release',{reason:'status-'+st});}} /* v51 never resurrect */
@@ -15078,7 +15202,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
       var node = host || el;
       var action = node && node.dataset ? (node.dataset.action || null) : null;
       return { id: (node && node.id) || null, action: action,
-        label: (action && ACTION_LABEL[action]) ||
+        label: (action && Object.prototype.hasOwnProperty.call(ACTION_LABEL,action) ? ACTION_LABEL[action] : null) || /* v67 proto */
           (node && node.getAttribute && (node.getAttribute('aria-label') || node.getAttribute('title'))) ||
           (node && node.tagName) || null };
     } catch (e) { return { id: null, action: null, label: null }; }
@@ -15159,7 +15283,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v66',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v68',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -15173,6 +15297,8 @@ window.__RUNPRO_V38__={VERSION:'38.0',
     try { payload.v64 = window.__runproV64Debug ? __runproV64Debug() : null; } catch (e) { payload.v64 = null; } /* v64 force beat chain */
     try { payload.v65 = window.__runproV65Debug ? __runproV65Debug() : null; } catch (e) { payload.v65 = null; } /* v65 energy panel */
     try { payload.v66 = window.__runproV66Debug ? __runproV66Debug() : null; } catch (e) { payload.v66 = null; } /* v66 preview decision chain */
+    try { payload.v67 = window.__runproV67Debug ? __runproV67Debug() : null; } catch (e) { payload.v67 = null; } /* v67 proto registry */
+    try { payload.v68 = window.__runproV68Debug ? __runproV68Debug() : null; } catch (e) { payload.v68 = null; } /* v68 beat timeline + energy panel */
     payload.beatYieldLog = (window.__runproBeatYieldLog || []).slice();
     if (final) {
       try {
@@ -15779,7 +15905,7 @@ function tracks(){return window.__RPM_TRACKS_V55||[]}
 function isStream(x){return !!x&&(x.type==='hls'||x.b===0)}
 function policeId(){var tr=tracks();for(var i=0;i<tr.length;i++)if(/警廣/.test(tr[i].t))return tr[i].u;return tr.length?tr[0].u:''}
 function trackById(id){var tr=tracks();for(var i=0;i<tr.length;i++)if(tr[i].u===id)return tr[i];return null}
-function validStyle(s){try{return typeof s==='string'&&typeof TTS_STYLES!=='undefined'&&!!TTS_STYLES[s]}catch(e){return typeof s==='string'&&!!s}}
+function validStyle(s){try{return typeof s==='string'&&typeof TTS_STYLES!=='undefined'&&Object.prototype.hasOwnProperty.call(TTS_STYLES,s)} /* v67 proto */catch(e){return typeof s==='string'&&!!s}}
 function validGroup(g){return !!g&&typeof g==='object'&&!Array.isArray(g)&&typeof g.beatOn==='boolean'&&OFFS.indexOf(+g.offset)>=0&&typeof g.musicOn==='boolean'&&typeof g.coachOn==='boolean'&&typeof g.musicId==='string'&&typeof g.style==='string'&&Number.isFinite(+g.rate)}
 function normGroup(g,p){
   g=(g&&typeof g==='object'&&!Array.isArray(g))?g:{};
@@ -16059,11 +16185,11 @@ function wrapVoice(){
   var orig=VoiceApp.speakText.bind(VoiceApp);
   VoiceApp.speakText=function(txt,pri,langCode,cb,opts){
     opts=opts||{};var cat=(typeof VoiceApp!=='undefined'&&VoiceApp.classify)?VoiceApp.classify(pri,cb,opts):(opts.category||'suggestion'); /* v57 C-04 single truth */
-    if(!ALWAYS[cat]&&!coachEffective()){
+    if(!Object.prototype.hasOwnProperty.call(ALWAYS,cat) /* v67 proto */&&!coachEffective()){
       log('coach-skip',{category:cat,musicOn:!!(cur&&cur.musicOn),coachOn:!!(cur&&cur.coachOn)});
       if(cb){try{cb(false,'v56-coach-off')}catch(e){}}
       return false;}
-    if(!ALWAYS[cat]&&Date.now()<coachGateUntil){
+    if(!Object.prototype.hasOwnProperty.call(ALWAYS,cat) /* v67 proto */&&Date.now()<coachGateUntil){
       /* silk switch: same sentence waits out the 280ms music fade,
          re-checked at speak time (mode change meanwhile = skip) */
       log('coach-fade-delay',{category:cat});
@@ -16203,7 +16329,7 @@ window.__runproV56StyleRate=function(kind,value){
   if(kind==='style'){
     g.style=validStyle(value)?value:'default';
     var rate=1;
-    try{var st=TTS_STYLES[g.style];rate=(st&&st.rate!=null)?st.rate:1;}catch(e){}
+    try{var st=Object.prototype.hasOwnProperty.call(TTS_STYLES,g.style)?TTS_STYLES[g.style]:null;rate=(st&&st.rate!=null)?st.rate:1;}catch(e){} /* v67 proto */
     g.rate=rate;draft.fixed=g;
     var rs=document.getElementById('rmRateSlider'),out=document.getElementById('rmRateValue');
     if(rs)rs.value=rate.toFixed(2);if(out)out.textContent=rate.toFixed(2)+'x';
@@ -16555,7 +16681,9 @@ window.__runproV57MusicAllowed=musicAllowed;
 #v61PreflightHint,#v61PausedLabel{position:fixed;left:50%;transform:translateX(-50%);
  top:calc(env(safe-area-inset-top,0px) + 64px);z-index:24000;pointer-events:none;
  background:rgba(20,20,22,.92);color:#fff;border:1px solid #444;border-radius:999px;
- padding:8px 16px;font-size:.95rem;font-weight:800;white-space:nowrap;display:none}
+ padding:8px 16px;font-size:.95rem;font-weight:800;display:none;
+ /* v67: narrow screens wrap inside the viewport, never clipped */
+ width:max-content;max-width:calc(100vw - 24px);white-space:normal;text-align:center;box-sizing:border-box}
 #v61PausedLabel{color:var(--neon-yellow,#ffd60a)}
 .v61-note{font-size:.8rem;color:#aeaeb2;line-height:1.45;padding:6px 2px}
 #v61SplashSkip{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 28px);
@@ -17081,14 +17209,29 @@ window.__runproV63Debug=function(){
 </script>
 
 
-<style id="runpro-v65-style">
-/* v65 energy panel: scoped, true-proportion bars, outside legends */
-.v65-wrap{width:100%;min-width:0;box-sizing:border-box;margin-top:8px}
-.v65-wrap *{box-sizing:border-box}
-.v65-toggle{width:100%;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:#16181d;border:1px solid #2a2d33;border-radius:10px;color:var(--text-main,#fff);font-size:.92rem;font-weight:700;line-height:1.35;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.v65-toggle:focus-visible,.v65-collapse:focus-visible{outline:2px solid var(--neon-blue,#0A84FF);outline-offset:2px}
-.v65-chev{flex:0 0 auto;width:20px;height:20px;transition:transform .2s ease}
-.v65-toggle[aria-expanded="true"] .v65-chev{transform:rotate(180deg)}
+<style id="runpro-v68-style">
+/* v68 energy full-screen (calc/bars from v65): true-proportion bars */
+#v68EnergyOverlay{position:fixed;inset:0;z-index:450;background:#000;color:var(--text-main,#fff);overflow-y:auto;overflow-x:hidden;display:none;box-sizing:border-box;padding:var(--v68-pad-top,12px) 18px var(--v68-pad-bottom,28px);-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#v68EnergyOverlay.show{display:block}
+#v68EnergyOverlay *{box-sizing:border-box}
+#v68EnergyContent{max-width:640px;margin:0 auto;width:100%;min-width:0;overflow-wrap:anywhere}
+.v68-hero{text-align:center;padding:10px 0 4px}
+.v68-hero-label{font-size:.95rem;font-weight:800;color:var(--gray-light,#D1D1D6);letter-spacing:.04em}
+.v68-hero-num{display:flex;align-items:baseline;justify-content:center;gap:8px;line-height:1.05}
+.v68-hero-kcal{font-size:clamp(3.2rem,17vw,5.2rem);font-weight:950;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.v68-hero-unit{font-size:1.1rem;font-weight:800;color:var(--neon-green,#32D74B)}
+.v68-capsule{border-radius:16px;padding:11px 14px;margin:8px 0;font-size:.92rem;font-weight:700;line-height:1.5}
+.v68-capsule.half{background:#14251a;border:1px solid #245c38}
+.v68-capsule.all{background:#12233a;border:1px solid #1f4a73}
+.v68-tapclose{text-align:center;color:var(--gray,#A8A8AD);font-size:.82rem;font-weight:700;margin:18px 0 4px}
+.v68-entry{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.v68-entry:focus-visible{outline:2px solid var(--neon-blue,#0A84FF);outline-offset:2px}
+#v68MqMirror{position:fixed;left:0;right:0;top:var(--v68-mq-top,12px);height:38px;overflow:hidden;pointer-events:none;z-index:5;opacity:0;display:flex;align-items:center;transition:opacity .25s ease .2s;background:rgba(0,0,0,.85)}
+#v68MqMirror.show{opacity:1}
+#v68MqMirrorTxt{display:inline-block;white-space:nowrap;padding-left:100%;font-size:.95rem;font-weight:900;color:#f2f2f7;text-shadow:0 1px 6px #000}
+#v68MqMirror.show #v68MqMirrorTxt{animation:v68Mq var(--v68mq,4.5s) linear .2s 1 both}
+@keyframes v68Mq{from{transform:translateX(0)}to{transform:translateX(-100%)}}
+@media (prefers-reduced-motion:reduce){#v68MqMirror.show #v68MqMirrorTxt{animation:none;padding-left:0;width:100%;text-align:center}}
 .v65-panel{width:100%;min-width:0;padding:14px 2px 6px;color:var(--text-main,#fff);overflow-wrap:anywhere}
 .v65-panel[hidden]{display:none!important}
 .v65-h{font-size:1rem;font-weight:800;line-height:1.4;margin:14px 0 6px}
@@ -17109,11 +17252,10 @@ window.__runproV63Debug=function(){
 .v65-capsule{border-radius:16px;padding:11px 14px;margin:8px 0;font-size:.92rem;font-weight:700;line-height:1.5}
 .v65-capsule.half{background:#14251a;border:1px solid #245c38}
 .v65-capsule.all{background:#12233a;border:1px solid #1f4a73}
-.v65-collapse{width:100%;min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;margin-top:14px;padding:10px 12px;background:#16181d;border:1px solid #2a2d33;border-radius:10px;color:var(--text-main,#fff);font-size:.92rem;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent}
-@media (prefers-reduced-motion:reduce){.v65-chev{transition:none}}
+/* v68: no toggle/collapse buttons */
 </style>
-<script id="runpro-v65-energy-panel">
-/* v65 energy panel (pre/post breakdown). Pure calc + render layer.
+<script id="runpro-v68-energy-panel">
+/* v68 energy full-screen (pre/live/post). Pure calc + render layer.
    Same-source inputs only: pre = simulatePhysics(snapshot);
    post = actual showSummaryModal args. Visual only. */
 (function(){'use strict';
@@ -17128,7 +17270,7 @@ function r2(v){return Math.round(v*100)/100;}
 /* ---------- pure calc (SPEC v65 numeric contract) ---------- */
 function calc(input){
  input=input||{};
- var mode=input.mode==='post'?'post':'pre';
+ var mode=input.mode==='post'?'post':(input.mode==='live'?'live':'pre'); /* v68 live */
  var fCal=Math.max(0,num(input.fCal)),cCal=Math.max(0,num(input.cCal));
  var distKm=Math.max(0,num(input.distKm)),minutes=Math.max(0,num(input.minutes));
  var avgHr=Math.max(0,num(input.avgHr)),maxHr=Math.max(0,num(input.maxHr));
@@ -17214,7 +17356,9 @@ function calc(input){
 
 /* ---------- copy (CONFLICTS-UX section 3) ---------- */
 var T={
- zh:{open:'點開看拆解',hide:'收起拆解',
+ zh:{heroPre:'預計消耗',heroLive:'已消耗',heroPost:'總消耗',tapClose:'點一下關閉',
+  fatCarbTitle:'脂肪與碳水',weightTitle:'體重與水',eatTitle:'吃回來',
+  legendLive:'到目前為止燒掉這些（模型估算）',
   titleA:'消耗拆解：脂肪、碳水與體重',
   legendPre:'跑完預計會燒掉這些（模型估算）',legendPost:'這場實際燒掉這些（模型估算）',
   ratioNote:'下面換算成克數，所以比例和上面熱量條不同。',
@@ -17224,14 +17368,14 @@ var T={
   oil:'約等於 {n} 湯匙油的脂肪量',
   toast:'約等於 {n} 片吐司的碳水量（一片約 14 g 碳水）',
   dropTitle:'體重約少 {g} g（未扣喝水）',
-  bodyFat:'體脂（含水分）',glycoWater:'肝醣＋綁住的水',sweat:'流汗（約）',
+  bodyFat:'體脂（含水分）',glycoWater:'存的碳水＋綁住的水',sweat:'流汗（約）',
   conclusion:'掉的體重裡約 {w} g 是水，喝水就會回升；約 {f} g 是體脂，不會因喝水回來。',
   waterNote:'已記錄飲水 {ml} ml，實際掉重會再少約 {g} g。',
   rehydrate:'跑後記得補水。',
-  titleB:'肝醣庫存（身體存的碳水）',
-  capacity:'你的肝醣庫存（依骨骼肌估算）共 {g} g',
-  eatenBack:'吃進去補回來',taken:'從庫存扣掉',left:'還剩',
-  battery:'電池 % 只算「還能用」的部分，保留底線 {g} g 不算。',
+  titleB:'身體存的碳水',
+  capacity:'身體存的碳水（肝醣）共 {g} g，依骨骼肌估算',
+  eatenBack:'吃進去補回來',taken:'從存量扣掉',left:'還剩',
+  battery:'能量 % 只算「還能用」的部分，保留底線 {g} g 不算。',
   fullStore:'假設開跑時庫存是滿的。',
   absorbing:'剛吃下、還在吸收約 {g} g',
   intakeNote:'吃進去共 {a} g，其中補回庫存 {b} g。',
@@ -17241,7 +17385,9 @@ var T={
   capAll:'想完全恢復：吃回全部碳水 {g} g（約 {n} 片吐司）',
   capNote:'這是跑後一餐的參考，不是醫囑；減脂看全天總量。',
   disclaimer:'模型估算，不是量測；脂肪＋碳水兩類估算，蛋白質約占 3% 未分開計。流汗依時長與強度估算，未計室溫；掉重未扣喝水與尿液。'},
- en:{open:'Tap for breakdown',hide:'Hide breakdown',
+ en:{heroPre:'Expected burn',heroLive:'Burned so far',heroPost:'Total burn',tapClose:'Tap anywhere to close',
+  fatCarbTitle:'Fat & carbs',weightTitle:'Weight & water',eatTitle:'Eating back',
+  legendLive:'Burned so far (estimate)',
   titleA:'Burn breakdown: fat, carbs & weight',
   legendPre:'Expected burn for this run (estimate)',legendPost:'Actual burn this run (estimate)',
   ratioNote:'Converted to grams below, so the split differs from the calorie bar above.',
@@ -17251,14 +17397,14 @@ var T={
   oil:'≈ the fat in {n} tbsp of oil',
   toast:'≈ the carbs in {n} slices of toast (1 slice ≈14 g carbs)',
   dropTitle:'≈{g} g lighter (drinks not subtracted)',
-  bodyFat:'Body fat (incl. water)',glycoWater:'Glycogen + its water',sweat:'Sweat (approx.)',
+  bodyFat:'Body fat (incl. water)',glycoWater:'Stored carbs + their water',sweat:'Sweat (approx.)',
   conclusion:'≈{w} g of the loss is water and returns when you drink; ≈{f} g is body fat and does not.',
   waterNote:'Recorded drinks: {ml} ml, so the actual loss is about {g} g less.',
   rehydrate:'Remember to rehydrate.',
-  titleB:'Glycogen store (stored carbs)',
-  capacity:'Your glycogen store (estimated from muscle mass): {g} g in total',
+  titleB:'Stored carbs',
+  capacity:'Stored carbs (glycogen): {g} g in total, estimated from muscle mass',
   eatenBack:'Eaten back',taken:'Taken from store',left:'Left',
-  battery:'Battery % counts only the usable part; the {g} g reserve floor is excluded.',
+  battery:'Energy % counts only the usable part; the {g} g reserve floor is excluded.',
   fullStore:'Assumes a full store at the start.',
   absorbing:'Just eaten, still absorbing ≈{g} g',
   intakeNote:'Eaten in total: {a} g, of which {b} g went back into the store.',
@@ -17292,52 +17438,66 @@ function renderHTML(o){
  var fatRateTxt=o.distKm>0?f2(o.fatRate)+' '+rateUnit:'—';
  var carbRateTxt=o.distKm>0?f2(o.carbRate)+' '+rateUnit:'—';
  var rangeTxt=o.drawRateGPerKm>0?f1(o.range):'—';
- var h='';
- h+='<div class="v65-h">'+t.titleA+'</div>';
- h+='<div class="v65-note">'+(o.mode==='pre'?t.legendPre:t.legendPost)+'</div>';
- h+='<div class="v65-note dim">'+t.ratioNote+'</div>';
- if(o.backfill)h+='<div class="v65-note">'+t.backfill+'</div>';
- h+=bar([{g:o.fatG,color:C.fat,fg:'#111'},{g:o.carbG,color:C.carb,fg:'#fff'}]);
- h+=legend([
-  {color:C.fat,name:t.fatBurned,val:f1(o.fatG)+' g · '+f1(o.fatPct)+'% '+t.byWeight},
-  {color:C.carb,name:t.carbBurned,val:f1(o.carbG)+' g · '+f1(o.carbPct)+'% '+t.byWeight}]);
- h+='<div class="v65-note dim">'+(imp?t.rateNoteMi:t.rateNoteKm)+'</div>';
- h+='<div class="v65-row"><span class="v65-name">'+t.fatBurned+'</span>'
-   +'<span class="v65-num">'+f0(o.fCal)+' kcal</span>'
-   +'<span class="v65-num">'+f1(o.fatG)+' g</span>'
-   +'<span class="v65-num">'+fatRateTxt+'</span>'
-   +'<span class="v65-equiv">'+fill(t.oil,{n:f1(o.oilTbsp)})+'</span></div>';
- h+='<div class="v65-row"><span class="v65-name">'+t.carbBurned+'</span>'
-   +'<span class="v65-num">'+f0(o.cCal)+' kcal</span>'
-   +'<span class="v65-num">'+f1(o.carbG)+' g</span>'
-   +'<span class="v65-num">'+carbRateTxt+'</span>'
-   +'<span class="v65-equiv">'+fill(t.toast,{n:f1(o.toastSlices)})+'</span></div>';
- h+='<div class="v65-h">'+fill(t.dropTitle,{g:f0(o.totalDrop)})+'</div>';
- h+=bar([{g:o.bodyFatG,color:C.fat,fg:'#111'},{g:o.glycoWaterOrg,color:C.carb,fg:'#fff'},{g:o.sweatG,color:C.sweat,fg:'#fff'}]);
- h+=legend([
-  {color:C.fat,name:t.bodyFat,val:f0(o.bodyFatG)+' g'},
-  {color:C.carb,name:t.glycoWater,val:f0(o.glycoWaterOrg)+' g'},
-  {color:C.sweat,name:t.sweat,val:f0(o.sweatG)+' g'}]);
- h+='<div class="v65-note">'+fill(t.conclusion,{w:f0(o.waterLoss),f:f0(o.bodyFatG)})+'</div>';
- if(o.waterMl>0)h+='<div class="v65-note">'+fill(t.waterNote,{ml:f0(o.waterMl),g:f0(o.waterMl)})+'</div>';
- h+='<div class="v65-note dim">'+t.rehydrate+'</div>';
- h+='<div class="v65-h">'+t.titleB+'</div>';
- h+='<div class="v65-note">'+fill(t.capacity,{g:f0(o.capacity)})+'</div>';
- h+=bar([{g:o.eatenBack,color:C.green,fg:'#04150a'},{g:o.netTaken,color:C.carb,fg:'#fff'},{g:o.left,color:C.gray,fg:'#fff'}]);
- h+=legend([
-  {color:C.green,name:t.eatenBack,val:f0(o.eatenBack)+' g'},
-  {color:C.carb,name:t.taken,val:f0(o.netTaken)+' g'},
-  {color:C.gray,name:t.left,val:f0(o.left)+' g'}]);
- h+='<div class="v65-note dim">'+fill(t.battery,{g:f0(o.floor)})+' '+t.fullStore+'</div>';
- if(o.undigested>0.5)h+='<div class="v65-note">'+fill(t.absorbing,{g:f0(o.undigested)})+'</div>';
- if(o.intakeCarbsG>o.eatenBack+0.5)h+='<div class="v65-note">'+fill(t.intakeNote,{a:f0(o.intakeCarbsG),b:f0(o.eatenBack)})+'</div>';
- h+='<div class="v65-note">'+fill(o.mode==='pre'?t.rangePre:t.rangePost,{d:rangeTxt,u:du})+'</div>';
- h+='<div class="v65-capsule half">'+fill(t.capHalf,{g:f0(o.eatHalfG),n:f1(o.eatHalfToast)})+'</div>';
- h+='<div class="v65-capsule all">'+fill(t.capAll,{g:f0(o.eatAllG),n:f1(o.eatAllToast)})+'</div>';
- h+='<div class="v65-note dim">'+t.capNote+'</div>';
- h+='<div class="v65-note dim">'+t.disclaimer+'</div>';
- h+='<button type="button" class="v65-collapse">'+t.hide+'</button>';
- return h;
+ var distTxt=f1(imp?o.distKm/MI:o.distKm)+' '+du;
+ var mins=Math.round(o.minutes);
+ var timeTxt=o.lang==='en'?(mins>=60?Math.floor(mins/60)+'h '+(mins%60)+'m':mins+' min')
+  :(mins>=60?Math.floor(mins/60)+' 小時 '+(mins%60)+' 分':mins+' 分鐘');
+ var heroLabel=o.mode==='pre'?t.heroPre:(o.mode==='live'?t.heroLive:t.heroPost);
+ var hero='<div class="v68-hero"><div class="v68-hero-label">'+heroLabel+'</div>'
+  +'<div class="v68-hero-num"><span class="v68-hero-kcal">'+f0(o.fCal+o.cCal)+'</span>'
+  +'<span class="v68-hero-unit">kcal</span></div>'
+  +'<div class="v65-note dim">'+distTxt+' · '+timeTxt+'</div></div>';
+ var legendTxt=o.mode==='pre'?t.legendPre:(o.mode==='live'?t.legendLive:t.legendPost);
+ var fatCarb='<div class="v65-h">'+t.fatCarbTitle+'</div>'
+  +'<div class="v65-note">'+legendTxt+'</div>'
+  +'<div class="v65-note dim">'+t.ratioNote+'</div>'
+  +(o.backfill?'<div class="v65-note">'+t.backfill+'</div>':'')
+  +bar([{g:o.fatG,color:C.fat,fg:'#111'},{g:o.carbG,color:C.carb,fg:'#fff'}])
+  +legend([
+   {color:C.fat,name:t.fatBurned,val:f1(o.fatG)+' g · '+f1(o.fatPct)+'% '+t.byWeight},
+   {color:C.carb,name:t.carbBurned,val:f1(o.carbG)+' g · '+f1(o.carbPct)+'% '+t.byWeight}])
+  +'<div class="v65-note dim">'+(imp?t.rateNoteMi:t.rateNoteKm)+'</div>'
+  +'<div class="v65-row"><span class="v65-name">'+t.fatBurned+'</span>'
+  +'<span class="v65-num">'+f0(o.fCal)+' kcal</span>'
+  +'<span class="v65-num">'+f1(o.fatG)+' g</span>'
+  +'<span class="v65-num">'+fatRateTxt+'</span>'
+  +'<span class="v65-equiv">'+fill(t.oil,{n:f1(o.oilTbsp)})+'</span></div>'
+  +'<div class="v65-row"><span class="v65-name">'+t.carbBurned+'</span>'
+  +'<span class="v65-num">'+f0(o.cCal)+' kcal</span>'
+  +'<span class="v65-num">'+f1(o.carbG)+' g</span>'
+  +'<span class="v65-num">'+carbRateTxt+'</span>'
+  +'<span class="v65-equiv">'+fill(t.toast,{n:f1(o.toastSlices)})+'</span></div>';
+ var store='<div class="v65-h">'+t.titleB+'</div>'
+  +'<div class="v65-note">'+fill(t.capacity,{g:f0(o.capacity)})+'</div>'
+  +bar([{g:o.eatenBack,color:C.green,fg:'#04150a'},{g:o.netTaken,color:C.carb,fg:'#fff'},{g:o.left,color:C.gray,fg:'#fff'}])
+  +legend([
+   {color:C.green,name:t.eatenBack,val:f0(o.eatenBack)+' g'},
+   {color:C.carb,name:t.taken,val:f0(o.netTaken)+' g'},
+   {color:C.gray,name:t.left,val:f0(o.left)+' g'}])
+  +'<div class="v65-note dim">'+fill(t.battery,{g:f0(o.floor)})+' '+t.fullStore+'</div>'
+  +(o.undigested>0.5?'<div class="v65-note">'+fill(t.absorbing,{g:f0(o.undigested)})+'</div>':'')
+  +(o.intakeCarbsG>o.eatenBack+0.5?'<div class="v65-note">'+fill(t.intakeNote,{a:f0(o.intakeCarbsG),b:f0(o.eatenBack)})+'</div>':'')
+  +'<div class="v65-note">'+fill(o.mode==='pre'?t.rangePre:t.rangePost,{d:rangeTxt,u:du})+'</div>';
+ var weight='<div class="v65-h">'+t.weightTitle+'</div>'
+  +'<div class="v65-note">'+fill(t.dropTitle,{g:f0(o.totalDrop)})+'</div>'
+  +bar([{g:o.bodyFatG,color:C.fat,fg:'#111'},{g:o.glycoWaterOrg,color:C.carb,fg:'#fff'},{g:o.sweatG,color:C.sweat,fg:'#fff'}])
+  +legend([
+   {color:C.fat,name:t.bodyFat,val:f0(o.bodyFatG)+' g'},
+   {color:C.carb,name:t.glycoWater,val:f0(o.glycoWaterOrg)+' g'},
+   {color:C.sweat,name:t.sweat,val:f0(o.sweatG)+' g'}])
+  +'<div class="v65-note">'+fill(t.conclusion,{w:f0(o.waterLoss),f:f0(o.bodyFatG)})+'</div>'
+  +(o.waterMl>0?'<div class="v65-note">'+fill(t.waterNote,{ml:f0(o.waterMl),g:f0(o.waterMl)})+'</div>':'')
+  +'<div class="v65-note dim">'+t.rehydrate+'</div>';
+ var eat='<div class="v65-h">'+t.eatTitle+'</div>'
+  +'<div class="v68-capsule half">'+fill(t.capHalf,{g:f0(o.eatHalfG),n:f1(o.eatHalfToast)})+'</div>'
+  +'<div class="v68-capsule all">'+fill(t.capAll,{g:f0(o.eatAllG),n:f1(o.eatAllToast)})+'</div>'
+  +'<div class="v65-note dim">'+t.capNote+'</div>';
+ var tail='<div class="v65-note dim">'+t.disclaimer+'</div>'
+  +'<div class="v68-tapclose">'+t.tapClose+'</div>';
+ /* live order: hero > stored carbs > fat/carbs > weight/water.
+    pre/post: hero > fat/carbs > stored carbs > weight/water > eat back */
+ if(o.mode==='live')return hero+store+fatCarb+weight+tail;
+ return hero+fatCarb+store+weight+eat+tail;
 }
 
 /* ---------- profile / inputs ---------- */
@@ -17395,6 +17555,20 @@ function buildPostInput(){
   glycogen:gly,unit:lu.unit,lang:lu.lang,backfill:!!post.backfill};
 }
 
+function buildLiveInput(){
+ var p=cleanProfile(),lu=langUnit();
+ var acc=(typeof RunAcc!=='undefined')?RunAcc:{};
+ var sec=Math.max(0,num(acc.sec));
+ var intake=intakeFromLog((typeof AppState!=='undefined'&&AppState.state.fuelLog)||[]);
+ var cap=num(acc.maxGlycogen)>0?num(acc.maxGlycogen):Math.max(350,p.smm*15+100);
+ var minutes=sec>0?sec/60:Math.max(0,num(typeof AppState!=='undefined'&&AppState.state.accumMs))/60000;
+ return{mode:'live',basis:'live',fCal:num(acc.fCal),cCal:num(acc.cCal),
+  distKm:num(acc.dKm),minutes:minutes,
+  avgHr:sec>0?num(acc.sumHr)/sec:0,maxHr:num(acc.mxH)>0?num(acc.mxH):p.mHR,
+  weightKg:p.wKG,smm:p.smm,intakeCarbsG:intake.carbs,waterMl:intake.water,
+  glycogen:{capacity:cap,left:num(acc.currentGlycogen),undigested:num(acc.undigestedCarbs)},
+  unit:lu.unit,lang:lu.lang,backfill:false};
+}
 /* ---------- hist snapshot helper (called from histObj) ---------- */
 window.__runproV65SnapshotForHist=function(avH){
  try{
@@ -17414,40 +17588,20 @@ window.__runproV65SnapshotForHist=function(avH){
  }catch(e){return null;}
 };
 
-/* ---------- DOM entry / panel ---------- */
-var CHEV='<svg class="v65-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-var panels={};
-function makeWrap(kind){
- var wrap=document.createElement('div');
- wrap.className='v65-wrap';wrap.id=kind==='pre'?'v65PreWrap':'v65PostWrap';
- var panelId=kind==='pre'?'v65PrePanel':'v65PostPanel';
- wrap.innerHTML='<button type="button" class="v65-toggle" aria-expanded="false" aria-controls="'+panelId+'"><span class="v65-toggle-text"></span>'+CHEV+'</button>'
-  +'<div class="v65-panel" id="'+panelId+'" hidden></div>';
- var st={kind:kind,wrap:wrap,toggle:wrap.querySelector('.v65-toggle'),
-  panel:wrap.querySelector('.v65-panel'),open:false,sig:'',down:null,suppress:null};
- wrap.addEventListener('pointerdown',function(e){st.down={x:e.clientX,y:e.clientY,t:Date.now()};});
- wrap.addEventListener('pointerup',function(e){
-  if(st.down&&Math.hypot(e.clientX-st.down.x,e.clientY-st.down.y)>10)
-   st.suppress={until:Date.now()+350,x:e.clientX,y:e.clientY};
- });
- wrap.addEventListener('click',function(e){
-  if(st.suppress&&Date.now()<st.suppress.until
-     &&Math.hypot(e.clientX-st.suppress.x,e.clientY-st.suppress.y)<=30)return;
-  if(st.down&&e.detail!==0&&Math.hypot(e.clientX-st.down.x,e.clientY-st.down.y)>10)return;
-  if(e.target.closest&&e.target.closest('.v65-collapse')){setOpen(st,false);return;}
-  if(e.target.closest&&e.target.closest('.v65-toggle'))setOpen(st,!st.open);
- });
- panels[kind]=st;
- syncLabel(st);
- return st;
-}
-function syncLabel(st){
- var lu=langUnit(),t=T[lu.lang];
- var txt=st.toggle.querySelector('.v65-toggle-text');
- var want=st.open?t.hide:t.open;
- if(txt&&txt.textContent!==want)txt.textContent=want;
- st.lang=lu.lang;st.unit=lu.unit;
-}
+/* ---------- v68 full-screen energy overlay ----------
+   Tap a kcal row (pre/live/post) or short-tap the top energy % to open;
+   tap anywhere to close (no X, no close button). pre/live z=450 so
+   header/footer (z500) stay visible+tappable and fuel modal (9000+),
+   toast (20000+) and long-press menu (20001) cover it; post z=9500
+   covers the summary. Fuel/toast/menu popping up never closes it. */
+var panelLog=[];
+function plog(action,mode,source,reason){
+ panelLog.push({at:Date.now(),action:action,mode:mode||null,
+  source:source||'',reason:reason||''});
+ if(panelLog.length>80)panelLog.splice(0,panelLog.length-80);}
+var ovEl=null,ovContent=null,ovMq=null,ovMqTxt=null;
+var ov={open:false,mode:null,openedAt:0,down:null,suppressUntil:0,sig:'',
+ timer:null,tabAtOpen:null,statusAtOpen:null};
 function inputSig(input){
  return JSON.stringify([Math.round(num(input.fCal)*10),Math.round(num(input.cCal)*10),
   Math.round(num(input.distKm)*1000),input.lang,input.unit,input.basis||'',
@@ -17456,38 +17610,182 @@ function inputSig(input){
   input.glycogen&&input.glycogen.left!==undefined&&input.glycogen.left!==null
    ?Math.round(num(input.glycogen.left)*10):null]);
 }
-function renderPanel(st){
+function runStatus(){try{return AppState.state.runStatus;}catch(e){return 'STOPPED';}}
+function activeTab(){try{return AppState.state.activeTab;}catch(e){return null;}}
+function inputFor(mode){
+ return mode==='pre'?buildPreInput():(mode==='live'?buildLiveInput():buildPostInput());}
+function ensureOverlay(){
+ if(ovEl&&document.body.contains(ovEl))return ovEl;
+ ovEl=document.createElement('div');ovEl.id='v68EnergyOverlay';
+ ovEl.setAttribute('role','dialog');ovEl.setAttribute('aria-modal','false');
+ ovEl.innerHTML='<div id="v68MqMirror" aria-live="polite"><span id="v68MqMirrorTxt"></span></div>'
+  +'<div id="v68EnergyContent"></div>';
+ document.body.appendChild(ovEl);
+ ovContent=ovEl.querySelector('#v68EnergyContent');
+ ovMq=ovEl.querySelector('#v68MqMirror');
+ ovMqTxt=ovEl.querySelector('#v68MqMirrorTxt');
+ ovEl.addEventListener('pointerdown',function(e){
+  ov.down={x:e.clientX,y:e.clientY,t:Date.now()};});
+ ovEl.addEventListener('pointerup',function(e){
+  if(ov.down&&Math.hypot(e.clientX-ov.down.x,e.clientY-ov.down.y)>10)
+   ov.suppressUntil=Date.now()+400; /* scroll drag: do not close */});
+ ovEl.addEventListener('click',function(e){
+  if(Date.now()-ov.openedAt<350)return; /* opening-tap guard */
+  if(Date.now()<ov.suppressUntil)return;
+  if(ov.down&&e.detail!==0&&
+     Math.hypot(e.clientX-ov.down.x,e.clientY-ov.down.y)>10)return;
+  closeOverlay('tap');});
+ armMarqueeMirror();
+ return ovEl;
+}
+function renderOverlay(force){
+ if(!ov.open)return;
  try{
-  var input=st.kind==='pre'?buildPreInput():buildPostInput();
+  var input=inputFor(ov.mode);
+  var sig=inputSig(input)+'|'+Math.round(num(input.fCal)*10)+'|'+Math.round(num(input.cCal)*10)
+   +'|'+Math.round(num(input.minutes)*60);
+  if(!force&&sig===ov.sig)return;
+  ov.sig=sig;
   var out=calc(input);
-  st.panel.innerHTML=renderHTML(out);
-  st.sig=inputSig(input);
-  hit(st.kind+'-rendered');
+  var st=ovEl.scrollTop;
+  ovContent.innerHTML=renderHTML(out);
+  ovEl.scrollTop=st;
+  hit(ov.mode+'-rendered');
   if(out.backfill)hit('backfill-shown');
- }catch(e){
-  st.panel.innerHTML='<div class="v65-note">—</div>';hit('render-error');
+ }catch(e){ovContent.innerHTML='<div class="v65-note">—</div>';hit('render-error');}
+}
+function openOverlay(mode,source){
+ if(mode!=='post'&&runStatus()==='PRE_FLIGHT')return; /* v68 no flicker-open during intro */
+ ensureOverlay();
+ ov.mode=mode;ov.open=true;ov.openedAt=Date.now();ov.sig='';
+ ov.tabAtOpen=activeTab();ov.statusAtOpen=runStatus();
+ ovEl.dataset.mode=mode;
+ ovEl.style.zIndex=mode==='post'?'9500':'450';
+ var hd=document.getElementById('header'),ft=document.getElementById('footer');
+ var padTop=12,padBottom=28,mqTop=12;
+ if(mode!=='post'){
+  if(hd)padTop=Math.round(hd.getBoundingClientRect().bottom)+8;
+  if(ft)padBottom=Math.round(window.innerHeight-ft.getBoundingClientRect().top)+16;
+  mqTop=padTop;
  }
+ ovEl.style.setProperty('--v68-pad-top',padTop+'px');
+ ovEl.style.setProperty('--v68-pad-bottom',padBottom+'px');
+ ovEl.style.setProperty('--v68-mq-top',mqTop+'px');
+ ovEl.classList.add('show');ovEl.scrollTop=0;
+ renderOverlay(true);
+ syncMarqueeMirror();
+ if(ov.timer)clearInterval(ov.timer);
+ ov.timer=setInterval(ovTick,500); /* live numbers keep changing */
+ plog('open',mode,source,'');hit(mode+'-opened');
 }
-function setOpen(st,open){
- st.open=!!open;
- st.toggle.setAttribute('aria-expanded',st.open?'true':'false');
- if(st.open){renderPanel(st);st.panel.hidden=false;hit(st.kind+'-opened');}
- else st.panel.hidden=true;
- syncLabel(st);
+function closeOverlay(reason){
+ if(!ov.open)return;
+ ov.open=false;
+ if(ovEl)ovEl.classList.remove('show');
+ if(ov.timer){clearInterval(ov.timer);ov.timer=null;}
+ plog('close',ov.mode,'',reason||'');hit('overlay-closed');
 }
-function ensurePanels(){
+function ovTick(){
+ if(!ov.open)return;
+ var st=runStatus();
+ if(st==='PRE_FLIGHT'){closeOverlay('preflight');return;}
+ if(ov.mode==='live'&&st==='STOPPED'){closeOverlay('ended');return;}
+ if(ov.mode==='pre'&&(st==='RUNNING'||st==='PAUSED')){closeOverlay('started');return;}
+ if(activeTab()!==ov.tabAtOpen){closeOverlay('tab');return;}
+ var sum=document.getElementById('summaryModal');
+ if(sum&&sum.classList.contains('show')&&ov.mode!=='post'){closeOverlay('summary');return;}
+ if(ov.mode==='post'&&sum&&!sum.classList.contains('show')){closeOverlay('summary-closed');return;}
+ if(ov.mode!=='post'){var hd=document.getElementById('header'),ft=document.getElementById('footer');
+  if(hd){var pt=Math.round(hd.getBoundingClientRect().bottom)+8;
+   ovEl.style.setProperty('--v68-pad-top',pt+'px');
+   ovEl.style.setProperty('--v68-mq-top',pt+'px');}
+  if(ft)ovEl.style.setProperty('--v68-pad-bottom',
+   Math.round(window.innerHeight-ft.getBoundingClientRect().top)+16+'px');}
+ renderOverlay(false);
+}
+document.addEventListener('keydown',function(e){
+ if(ov.open&&e.key==='Escape')closeOverlay('esc');},true);
+/* marquee mirror: original #cadMarquee is trapped under the overlay by
+   .massive-time-container's stacking context, so mirror it inside */
+var mqObserved=false;
+function syncMarqueeMirror(){
+ if(!ovMq)return;
+ var mq=document.getElementById('cadMarquee'),txt=document.getElementById('cadMarqueeTxt');
+ if(!mq||!txt)return;
+ var show=mq.classList.contains('show');
+ if(ovMqTxt.textContent!==txt.textContent)ovMqTxt.textContent=txt.textContent;
+ if(show&&!ovMq.classList.contains('show')){
+  var dur=mq.style.getPropertyValue('--v15mq');
+  if(dur)ovMq.style.setProperty('--v68mq',dur);
+  ovMq.classList.remove('show');void ovMq.offsetWidth;ovMq.classList.add('show');
+ }else if(!show)ovMq.classList.remove('show');
+}
+function armMarqueeMirror(){
+ if(mqObserved)return;
+ var mq=document.getElementById('cadMarquee'),txt=document.getElementById('cadMarqueeTxt');
+ if(!mq||!txt)return;mqObserved=true;
+ try{new MutationObserver(syncMarqueeMirror).observe(mq,
+  {attributes:true,attributeFilter:['class','style']});
+  new MutationObserver(syncMarqueeMirror).observe(txt,
+   {childList:true,characterData:true,subtree:true});}catch(e){}
+}
+/* entries: kcal rows + top energy % */
+function wireEntry(el,mode,source){
+ if(!el||el.dataset.v68Wired)return;
+ el.dataset.v68Wired='1';el.classList.add('v68-entry');
+ el.setAttribute('role','button');el.setAttribute('tabindex','0');
+ var lu=langUnit();
+ el.setAttribute('aria-label',lu.lang==='en'?'Tap for energy breakdown':'點開看能量拆解');
+ el.addEventListener('click',function(e){
+  e.preventDefault();e.stopPropagation();openOverlay(mode,source);});
+ el.addEventListener('keydown',function(e){
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();openOverlay(mode,source);}});
+}
+function wireBat(){
+ var bat=document.querySelector('.bat-wrap');
+ if(!bat||bat.dataset.v68Wired)return;
+ bat.dataset.v68Wired='1';
+ bat.removeAttribute('data-action'); /* v68: short=energy, long=quick fuel */
+ var timer=null,longFired=false,down=null;
+ bat.addEventListener('pointerdown',function(e){
+  down={x:e.clientX,y:e.clientY};longFired=false;
+  timer=setTimeout(function(){longFired=true;timer=null;
+   if(navigator.vibrate)navigator.vibrate(40);
+   if(runStatus()!=='STOPPED'&&window.App&&App.openFuelingModal)
+    App.openFuelingModal(-1); /* quick fuel, as before but on long-press */
+   plog('bat-long-fuel',null,'bat','');
+  },500);});
+ bat.addEventListener('pointermove',function(e){
+  if(down&&timer&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>10){
+   clearTimeout(timer);timer=null;down=null;}});
+ bat.addEventListener('pointerup',function(e){
+  if(timer){clearTimeout(timer);timer=null;}
+  if(!longFired&&down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<=10){
+   var st=runStatus();
+   openOverlay((st==='RUNNING'||st==='PAUSED')?'live':'pre','bat-short');}
+  down=null;longFired=false;});
+ bat.addEventListener('pointercancel',function(){
+  if(timer){clearTimeout(timer);timer=null;}down=null;longFired=false;});
+ bat.addEventListener('click',function(e){
+  e.preventDefault();e.stopPropagation();},true);
+ bat.addEventListener('contextmenu',function(e){e.preventDefault();});
+}
+function ensureEntries(){
  try{
-  if(!document.getElementById('v65PreWrap')){
-   var mix=document.getElementById('sEstFuelMix');
-   if(mix&&mix.parentElement){var pre=makeWrap('pre');mix.insertAdjacentElement('afterend',pre.wrap);hit('pre-entry');}
-  }
-  if(!document.getElementById('v65PostWrap')){
-   var labels=document.querySelector('#sumStatsBlock .fc-labels');
-   if(labels){var post=makeWrap('post');labels.insertAdjacentElement('afterend',post.wrap);hit('post-entry');}
-  }
+  ensureOverlay();armMarqueeMirror();wireBat();
+  var pre=document.getElementById('lblEstKcalTitle');
+  if(pre)wireEntry(pre.parentElement,'pre','pre-kcal');
+  wireEntry(document.getElementById('sEstFuelMix'),'pre','pre-kcal');
+  var live=document.getElementById('lblActKcalTitle');
+  if(live)wireEntry(live.parentElement,'live','live-kcal');
+  var liveLabels=document.querySelector('#rActStatsBlock .fc-labels');
+  wireEntry(liveLabels,'live','live-kcal');
+  var post=document.getElementById('lblSumKcalTitle');
+  if(post)wireEntry(post.parentElement,'post','post-kcal');
+  var postLabels=document.querySelector('#sumStatsBlock .fc-labels');
+  wireEntry(postLabels,'post','post-kcal');
  }catch(e){}
 }
-
 /* ---------- post capture: last showSummaryModal wrapper ---------- */
 function capturePost(args){
  var ms=num(args[0]),dKm=num(args[2]),fCal=num(args[4]),cCal=num(args[5]);
@@ -17518,53 +17816,32 @@ function tryWrapSummary(){
   App.showSummaryModal=function(){
    capturePost(arguments);
    var r=orig.apply(null,arguments);
-   ensurePanels();
-   if(panels.post){setOpen(panels.post,false);syncLabel(panels.post);}
+   ensureEntries();
+   if(ov.open&&ov.mode!=='post')closeOverlay('summary'); /* v68 */
    return r;
   };
   App.__v65Wrapped=true;hit('summary-wrapped');
  }catch(e){}
 }
 
-/* ---------- refresh: expanded pre follows course; lang/unit re-render ---------- */
-function syncAll(){
- ensurePanels();tryWrapSummary();
- var lu=langUnit();
- ['pre','post'].forEach(function(kind){
-  var st=panels[kind];if(!st)return;
-  var changed=st.lang!==lu.lang||st.unit!==lu.unit;
-  syncLabel(st);
-  if(st.open&&changed)renderPanel(st);
- });
- var pre=panels.pre;
- if(pre&&pre.open){
-  var view=document.getElementById('setup-view');
-  if(view&&!view.classList.contains('active')&&view.offsetParent===null){setOpen(pre,false);return;}
-  if(inputSig(buildPreInput())!==pre.sig)renderPanel(pre);
- }
-}
-var syncTimer=null;
-function scheduleSync(){if(syncTimer)return;syncTimer=setTimeout(function(){syncTimer=null;syncAll();},250);}
-try{
- var mo=new MutationObserver(function(muts){
-  for(var i=0;i<muts.length;i++){
-   var n=muts[i].target;
-   var el=n&&n.nodeType===1?n:(n&&n.parentElement);
-   if(el&&el.closest&&el.closest('.v65-wrap'))continue;
-   scheduleSync();return;
-  }
- });
- ['sEstStatsBlock','sumStatsBlock'].forEach(function(id){
-  var el=document.getElementById(id);
-  if(el)mo.observe(el,{childList:true,characterData:true,subtree:true});
- });
-}catch(e){}
-ensurePanels();tryWrapSummary();
-setInterval(syncAll,1500);
+/* ---------- refresh: entries stay wired; overlay tick handles the rest ---------- */
+ensureEntries();tryWrapSummary();
+setInterval(function(){ensureEntries();tryWrapSummary();},1500);
 
-window.__runproV65={calc:calc,version:'v65',
- renderPre:function(){if(panels.pre)renderPanel(panels.pre);},
- renderPost:function(){if(panels.post)renderPanel(panels.post);}};
+window.__runproV65={calc:calc,version:'v68',
+ renderPre:function(){openOverlay('pre','api');},
+ renderPost:function(){openOverlay('post','api');}};
+window.__runproV68Energy={open:openOverlay,close:closeOverlay,
+ state:function(){return{open:ov.open,mode:ov.mode};}};
+window.__runproV68Debug=function(){
+ var beat=null;try{beat=window.__runproV68BeatDebug?__runproV68BeatDebug():null;}catch(e){}
+ return{layer:'v68',
+  panelLog:panelLog.slice(),
+  overlay:{open:ov.open,mode:ov.mode},
+  beatTimeline:beat?beat.beatTimeline:[],
+  beatStats:beat?beat.beatStats:null,
+  gen:beat?beat.gen:null,grid:beat?beat.grid:null,
+  fixHits:Object.assign({},fixHits)};};
 window.__runproV65Calc=calc;
 window.__runproV65Debug=function(){
  return{layer:'v65',
