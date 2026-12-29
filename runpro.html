@@ -7132,6 +7132,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         let p = AppState.state.profiles[AppState.state.activeP]; let cM = Math.floor(AppState.state.accumMs / 60000); let safeStart = cM; this.manualSpeedHold=null;
         let liveProfile={...p,_applyOffsetAll:true,_curveOverride:AppState.state.remapCurve||null}; let res = PhysioEngine.solveBlueprint(liveProfile, AppState.state.hw, safeStart, AppState.state.snapshot); /* v42 Bug2 */
         AppState.state.snapshot = res.matrix; AppState.state.estTotKm = PhysioEngine.simulatePhysics(AppState.state.snapshot, AppState.state.hw).dist;
+        RunAcc.targetCalReady=false; /* v73: plan changed, rAct target must re-derive */
         this.saveData(); this.charts.drawAll();
 
         let isMet = p.unit !== 'imperial';
@@ -7581,8 +7582,8 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         const f=document.getElementById('batFill'),w=document.getElementById('batWave'),t=document.getElementById('batText'),icon=document.querySelector('.energy-bolt');if(!f||!w||!t)return;
         let ready=RunAcc.glycogenReady&&Number.isFinite(Number(RunAcc.currentGlycogen))&&Number(RunAcc.startGlycogen)>0,protectedFloor=ready?Math.max(90,RunAcc.startGlycogen*.22):0,usableStart=Math.max(1,RunAcc.startGlycogen-protectedFloor),usableNow=ready?Math.max(0,RunAcc.currentGlycogen-protectedFloor):usableStart,reserve=ready?Utils.clamp(usableNow/usableStart*100,0,100):100,pending=ready?Utils.clamp((Number(RunAcc.undigestedCarbs)||0)/usableStart*100,0,100):0;
         let fh=24*reserve/100,wh=24*Math.min(100-reserve,pending)/100;f.setAttribute('y',(24-fh).toFixed(2));f.setAttribute('height',fh.toFixed(2));w.setAttribute('y',(24-fh-wh).toFixed(2));w.setAttribute('height',wh.toFixed(2));
-        let c='var(--neon-green)',zone='normal';if(reserve<=15){c='var(--neon-red)';zone='critical';}else if(reserve<=25){c='#FF9500';zone='fuel-now';}else if(reserve<=40){c='var(--neon-yellow)';zone='prepare';}f.style.fill=c;t.textContent=Math.round(reserve)+'%';t.style.color=c;t.dataset.energyZone=zone;if(icon)icon.style.filter=`drop-shadow(0 0 5px ${c})`;t.parentElement.classList.toggle('bat-blink',reserve<=15);w.classList.toggle('purple-bloat',reserve+pending>100.5);
-        let _zh=((AppState.state.profiles[AppState.state.activeP]||{}).lang!=='en'),_lbl=document.getElementById('batLabel'),_cap=(_zh?'能量 ':'Energy ')+Math.round(reserve)+'%';if(_lbl)_lbl.textContent=_zh?'能量':'Energy';t.parentElement.setAttribute('aria-label',_cap);t.parentElement.title=_cap;
+        let c='var(--neon-green)',zone='normal';if(reserve<=15){c='var(--neon-red)';zone='critical';}else if(reserve<=25){c='#FF9500';zone='fuel-now';}else if(reserve<=40){c='var(--neon-yellow)';zone='prepare';}f.style.fill=c;let _rp=reserve>99&&reserve<100?(Math.floor(reserve*10)/10).toFixed(1):(reserve>0&&reserve<1?(Math.ceil(reserve*10)/10).toFixed(1):String(Math.round(reserve)));t.textContent=_rp+'%'; /* v73: 99.9% not stuck 100% */t.style.color=c;t.dataset.energyZone=zone;if(icon)icon.style.filter=`drop-shadow(0 0 5px ${c})`;t.parentElement.classList.toggle('bat-blink',reserve<=15);w.classList.toggle('purple-bloat',reserve+pending>100.5);
+        let _zh=((AppState.state.profiles[AppState.state.activeP]||{}).lang!=='en'),_lbl=document.getElementById('batLabel'),_cap=(_zh?'能量 ':'Energy ')+_rp+'%';if(_lbl)_lbl.textContent=_zh?'能量':'Energy';t.parentElement.setAttribute('aria-label',_cap);t.parentElement.title=_cap;
     }
     computeRunStats(matrix, accumMs, isActual) {
         let stats = { distKm: 0, elevM: 0, fCal: 0, cCal: 0, zs: [0,0,0,0,0], totalKcal: 0 };
@@ -7597,16 +7598,28 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
 
     renderStatsBlock(prefix, stats, profile, opts = {}) {
         let d = (Object.prototype.hasOwnProperty.call(i18n,profile.lang)?i18n[profile.lang]:i18n.zh) /* v67 proto */; let isMet = profile.unit !== 'imperial';
+        /* v73: largest-remainder so shown parts add to shown total
+           (fat+carb kcal = total kcal; zones = total minutes) */
+        const _alloc=(vals,scale=1)=>{let tot=Math.round(vals.reduce((a,v)=>a+Math.max(0,+v||0),0)*scale);
+          let base=vals.map(v=>Math.floor(Math.max(0,+v||0)*scale));
+          let rem=tot-base.reduce((a,v)=>a+v,0);
+          let order=vals.map((v,i)=>({i,frac:Math.max(0,+v||0)*scale-base[i]})).sort((a,b)=>b.frac-a.frac||a.i-b.i);
+          for(let k=0;k<order.length&&rem>0;k++){base[order[k].i]++;rem--;}
+          return{total:tot/scale,parts:base.map(v=>v/scale)};};
+        const _kScale=(Math.max(0,+stats.fCal||0)+Math.max(0,+stats.cCal||0))<10?10:1; /* v73 same early decimals as energy page */
+        const _fmtK=v=>_kScale===10?(Math.round(v*10)/10).toFixed(1):String(Math.round(v));
+        const _kcal=_alloc([stats.fCal,stats.cCal],_kScale);
+        const _zones=_alloc(stats.zs||[0,0,0,0,0]);
         Binder.updateBatch({
             [`${prefix}Dist`]: `${(isMet ? stats.distKm : stats.distKm/1.609344).toFixed(2)} ${isMet?'km':'mi'}`,
             [`${prefix}Elev`]: `${Math.round(isMet ? stats.elevM : stats.elevM*3.28084)} ${isMet?'m':'ft'}`,
-            [`${prefix}Kcal`]: `${Math.round(stats.totalKcal)} kcal`,
-            [`${prefix}z1`]: `${d.zones[0]} ${Math.round(stats.zs[0])} ${d.unit_min}`, [`${prefix}z2`]: `${d.zones[1]} ${Math.round(stats.zs[1])} ${d.unit_min}`,
-            [`${prefix}z3`]: `${d.zones[2]} ${Math.round(stats.zs[2])} ${d.unit_min}`, [`${prefix}z4`]: `${d.zones[3]} ${Math.round(stats.zs[3])} ${d.unit_min}`,
-            [`${prefix}z5`]: `${d.zones[4]} ${Math.round(stats.zs[4])} ${d.unit_min}`
+            [`${prefix}Kcal`]: `${_fmtK(_kcal.total)} kcal`,
+            [`${prefix}z1`]: `${d.zones[0]} ${_zones.parts[0]} ${d.unit_min}`, [`${prefix}z2`]: `${d.zones[1]} ${_zones.parts[1]} ${d.unit_min}`,
+            [`${prefix}z3`]: `${d.zones[2]} ${_zones.parts[2]} ${d.unit_min}`, [`${prefix}z4`]: `${d.zones[3]} ${_zones.parts[3]} ${d.unit_min}`,
+            [`${prefix}z5`]: `${d.zones[4]} ${_zones.parts[4]} ${d.unit_min}`
         });
         if(prefix==='sEst'){
-            Binder.updateBatch({sEstFatCal:`${Math.round(stats.fCal)} kcal`,sEstCarbCal:`${Math.round(stats.cCal)} kcal`});
+            Binder.updateBatch({sEstFatCal:`${_fmtK(_kcal.parts[0])} kcal`,sEstCarbCal:`${_fmtK(_kcal.parts[1])} kcal`}); /* v73 allocated */
             let total=Math.max(0,stats.totalKcal),fatPct=total>0?(stats.fCal/total)*100:50;
             let fatBar=document.getElementById('sEstFatBar'),carbBar=document.getElementById('sEstCarbBar');if(fatBar)fatBar.style.width=`${fatPct}%`;if(carbBar)carbBar.style.width=`${100-fatPct}%`;
         }
@@ -7614,7 +7627,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
           let targetF=Math.max(0,Number(RunAcc.targetFCal)||0),targetC=Math.max(0,Number(RunAcc.targetCCal)||0);
           if(!RunAcc.targetCalReady||targetF+targetC<=0){let target=PhysioEngine.simulatePhysics(AppState.state.snapshot||[],AppState.state.hw);targetF=RunAcc.targetFCal=Number(target.fCal)||0;targetC=RunAcc.targetCCal=Number(target.cCal)||0;RunAcc.targetCalReady=true;}
           let fatDone=Math.max(0,Number(stats.fCal)||0),carbDone=Math.max(0,Number(stats.cCal)||0),fatProgress=targetF>0?Utils.clamp(fatDone/targetF*100,0,100):0,carbProgress=targetC>0?Utils.clamp(carbDone/targetC*100,0,100):0;
-          Binder.updateBatch({rActFatCal:`${Math.round(fatDone)} / ${Math.round(targetF)} kcal`,rActCarbCal:`${Math.round(carbDone)} / ${Math.round(targetC)} kcal`});
+          let _done=_alloc([fatDone,carbDone],_kScale),_tgt=_alloc([targetF,targetC]);Binder.updateBatch({rActFatCal:`${_fmtK(_done.parts[0])} / ${_tgt.parts[0]} kcal`,rActCarbCal:`${_fmtK(_done.parts[1])} / ${_tgt.parts[1]} kcal`}); /* v73 allocated */
           let fatBar=document.getElementById('rActFatBar'),carbBar=document.getElementById('rActCarbBar');if(fatBar)fatBar.style.width=`${fatProgress}%`;if(carbBar)carbBar.style.width=`${carbProgress}%`;
         }
         if (prefix === 'sum') {
@@ -7635,8 +7648,8 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
                 sumAvgGAP: `${Utils.getPaceStr(avgGapSpd, isMet)} (${avgInc.toFixed(1)}%)`,
                 sumMaxGAP: `${Utils.getPaceStr(maxGapSpd, isMet)} (${maxGapItem.inc.toFixed(1)}%)`,
                 sumMinGAP: `${Utils.getPaceStr(minGapSpd, isMet)} (${minGapItem.inc.toFixed(1)}%)`,
-                sumFatCal: `${Math.round(stats.fCal)} kcal`,
-                sumCarbCal: `${Math.round(stats.cCal)} kcal`
+                sumFatCal: `${_fmtK(_kcal.parts[0])} kcal`,
+                sumCarbCal: `${_fmtK(_kcal.parts[1])} kcal`
             });
 
             let fPct = (stats.fCal / Math.max(1, stats.totalKcal)) * 100; document.getElementById('sumFatBar').style.width = `${fPct}%`; document.getElementById('sumCarbBar').style.width = `${100 - fPct}%`;
@@ -12915,13 +12928,19 @@ function remapRemaining(trigger){
       var blend=i<5?i/5:1,oldHr=cell.hr,oldLac=cell.lac;
       cell.spd=nc.spd;cell.inc=nc.inc;cell.rawSpd=nc.rawSpd;cell.rawInc=nc.rawInc;
       if(nc.phase)cell.phase=nc.phase;
+      /* v73: sync per-minute energy/zones with the new curve, else
+         simulatePhysics dist uses new spd but kcal/zones stay old */
+      cell.fCal=nc.fCal;cell.cCal=nc.cCal;cell.cal=nc.cal;
+      cell.z=nc.z;cell.zs=nc.zs?nc.zs.slice():nc.zs;cell.dist=nc.dist;
       if(typeof oldHr==='number'&&typeof nc.hr==='number')cell.hr=oldHr+(nc.hr-oldHr)*blend;
       if(typeof oldLac==='number'&&typeof nc.lac==='number')cell.lac=oldLac+(nc.lac-oldLac)*blend;
       if(st.matrix&&st.matrix[elapsed+i]&&st.matrix[elapsed+i]!==cell){
         var mc=st.matrix[elapsed+i];mc.spd=nc.spd;mc.inc=nc.inc;mc.rawSpd=nc.rawSpd;mc.rawInc=nc.rawInc;if(nc.phase)mc.phase=nc.phase;
+        mc.fCal=nc.fCal;mc.cCal=nc.cCal;mc.cal=nc.cal;mc.z=nc.z;mc.zs=nc.zs?nc.zs.slice():nc.zs;mc.dist=nc.dist; /* v73 */
       }
     }
     st.estTotKm=PhysioEngine.simulatePhysics(st.snapshot,st.hw).dist;
+    try{RunAcc.targetCalReady=false;}catch(e){} /* v73 */
     /* v42 Bug2 root fix: remap previously mutated snapshot cells only; the next
        manual adjustment re-solved the ORIGINAL blueprint and overwrote the
        remapped curve (speed jumped back). Store the remapped remaining curve
@@ -13441,6 +13460,65 @@ function nextSide(){var rs=window.__runproV6RecentFlashSides;
 function sideOf(idx){return ((idx%2)+2)%2===0?'left':'right';} /* flash parity only; v30 accent is 3-beat */
 var accentMod=0;
 function isAccent(idx){return ((idx%3)+3)%3===accentMod;}
+/* ---- v68 beat-squeeze fix ----
+   Device v66 forceLog: anchor+scheduler ran BEFORE clock verify, verify
+   failed, a second ctx was recreated and re-anchored; beatsScheduled grew
+   +5/+6/+5 during the unverified window and the first seconds mashed.
+   Fixes: single recovery generation, no scheduling until the ctx clock is
+   observed advancing with performance.now, min beat spacing (monotonic
+   ctxTime), late beats dropped never clamped, phase-keep re-anchor that
+   skips missed beats instead of bursting. */
+var v68Gen=0,v68AttemptPromise=null,v68Timeline=[];
+var v68Stats={droppedLate:0,droppedSpacing:0,droppedUnverified:0,cancels:0,
+ minCtxSpacingMs:null,lastSpacingMs:null,lastCtxTime:null,lastCtx:null,
+ verified:false,verifyCount:0,freezeCount:0,coalesced:0,staleGen:0,mappingFallback:0,droppedDuplicate:0};
+var v68LiveIdx={};
+var v68Sample={ctx:null,t:null,perf:0};
+function v68Log(e){e.at=Date.now();v68Timeline.push(e);
+ if(v68Timeline.length>80)v68Timeline.splice(0,v68Timeline.length-80);return e;}
+function v68ClockSample(){
+ var ctx=A.ctx,now=performance.now();
+ if(!ctx||ctx.state!=='running'){v68Stats.verified=false;
+  v68Sample={ctx:ctx,t:ctx?ctx.currentTime:null,perf:now};return false;}
+ if(v68Sample.ctx!==ctx){v68Stats.verified=false;v68Stats.lastCtxTime=null;v68Stats.lastCtx=null;
+  v68Sample={ctx:ctx,t:ctx.currentTime,perf:now};
+  if(scheduledNodes.length){var c0=scheduledNodes.filter(function(n){return n.atPerf>now;}).length;
+   if(c0){v68Stats.cancels+=c0;cancelFutureNotes(now);}}
+  return false;}
+ var dPerf=now-v68Sample.perf,dCtx=(ctx.currentTime-v68Sample.t)*1000;
+ if(dPerf>=50){
+  if(dCtx<5){ /* running-but-frozen clock: beats queued here would burst on thaw */
+   if(v68Stats.verified){v68Stats.freezeCount++;
+    v68Log({gen:v68Gen,action:'clock-frozen',steps:['clock-frozen'],ctxState:ctx.state,
+     ctxTime:+ctx.currentTime.toFixed(3),beatsScheduled:counters.beatsScheduled});}
+   v68Stats.verified=false;
+   if(scheduledNodes.length){var c1=scheduledNodes.filter(function(n){return n.atPerf>now;}).length;
+    if(c1){v68Stats.cancels+=c1;cancelFutureNotes(now);}}
+   v68Sample={ctx:ctx,t:ctx.currentTime,perf:now};return false;}
+  var ratio=dCtx/dPerf;
+  if(ratio>=0.5&&ratio<=1.5){if(!v68Stats.verified){v68Stats.verified=true;v68Stats.verifyCount++;}}
+  else v68Stats.verified=false;
+  v68Sample={ctx:ctx,t:ctx.currentTime,perf:now};
+ }
+ return v68Stats.verified;
+}
+function v68ResumeGrid(steps){
+ var now=performance.now();
+ if(grid.active){ /* phase keep: same anchor, skip missed, no burst */
+  if(scheduledNodes.length){var c=scheduledNodes.filter(function(n){return n.atPerf>now;}).length;
+   if(c)v68Stats.cancels+=c;cancelFutureNotes(now);}
+  var nextIdx=Math.ceil(beatFloatAt(now+Math.min(120,beatMs()*0.35)));
+  if(nextIdx-1>grid.lastScheduled)grid.lastScheduled=nextIdx-1;
+  if(nextIdx-1>grid.lastFlashed)grid.lastFlashed=nextIdx-1;
+  if(steps)steps.push('phase-keep');
+ }else{anchorGrid(nextSide(),90,grid.bpm||A.bpm||120);if(steps)steps.push('anchor');}
+}
+window.__runproV68BeatDebug=function(){
+ var st=Object.assign({},v68Stats);delete st.lastCtx;
+ return{layer:'v68',gen:v68Gen,beatTimeline:v68Timeline.slice(),beatStats:st,
+  grid:{active:!!grid.active,bpm:grid.bpm,anchorBeat:grid.anchorBeat,
+   anchorPerf:Math.round(grid.anchorPerf),lastScheduled:grid.lastScheduled,
+   lastFlashed:grid.lastFlashed}};};
 function anchorGrid(nextSide,delayMs,bpm){
  var now=performance.now();
  /* v46: re-anchor MUST cancel the 900ms lookahead nodes of the old
@@ -13473,39 +13551,68 @@ function cancelFutureNotes(afterPerf){
    if(n.idx<=grid.lastScheduled&&n.atPerf>performance.now())grid.lastScheduled=Math.min(grid.lastScheduled,n.idx-1);}
   else keep.push(n);});
  scheduledNodes=keep;
+ /* v68: spacing floor is measured from the last beat that was NOT
+    cancelled (sounded or still queued), never from a cancelled one */
+ try{var mx=null;keep=keep.filter(function(n){return !n.ctx||n.ctx===A.ctx;});
+  scheduledNodes=keep;
+  keep.forEach(function(n){if(n.ctxTime!=null&&(mx==null||n.ctxTime>mx))mx=n.ctxTime;});
+  v68Stats.lastCtxTime=mx;if(mx==null)v68Stats.lastCtx=null;}catch(e){}
 }
 function ctxTimeForPerf(perf){
  var ctx=A.ctx;if(!ctx)return 0;
+ var simple=ctx.currentTime+(perf-performance.now())/1000;
  try{if(ctx.getOutputTimestamp){var ts=ctx.getOutputTimestamp();
-  if(ts&&isFinite(ts.contextTime)&&isFinite(ts.outputTime)&&ts.outputTime>0)
-   return ts.contextTime+(perf-ts.outputTime)/1000;}}catch(e){}
- var lat=(ctx.outputLatency||ctx.baseLatency||0);
- return ctx.currentTime+(perf-performance.now())/1000; /* v32 latency subtraction scheduled beats in the past */
+  if(ts&&isFinite(ts.contextTime)&&isFinite(ts.outputTime)&&ts.outputTime>0){
+   var t=ts.contextTime+(perf-ts.outputTime)/1000;
+   /* v68: stale outputTimestamp after resume/recreate can map beats
+      far into the past/future and mash them; trust it only within
+      a sane latency window of the simple 1:1 mapping */
+   if(t-simple>=-0.3&&t-simple<=0.1)return t;
+   v68Stats.mappingFallback++;return simple;}}}catch(e){}
+ return simple;
 }
 function scheduleBeat(idx){
  var ctx=A.ctx;if(!ctx||ctx.state!=='running')return false;
+ /* v68: never schedule on an unverified (frozen/lagging) ctx clock;
+    the beat is not consumed, the scheduler retries and skips missed */
+ if(!v68ClockSample()){v68Stats.droppedUnverified++;return false;}
  var atPerf=beatPerf(idx),t=ctxTimeForPerf(atPerf);
- if(t<ctx.currentTime-0.03){counters.droppedLateBeats++;return false;} /* v46: late beats are DROPPED, never clamped onto now (clamping stacked several beats at one instant = mashed cadence) */
+ /* v68: same beat index with a live (uncancelled) node never schedules twice */
+ var live=v68LiveIdx[idx];
+ if(live&&live.ctx===ctx&&live.atPerf>performance.now()-50){
+  v68Stats.droppedDuplicate++;return true;}
+ if(t<ctx.currentTime-0.001){counters.droppedLateBeats++;v68Stats.droppedLate++;
+  return true;} /* v68 late beat DROPPED, never clamped onto now */
+ if(v68Stats.lastCtx===ctx&&v68Stats.lastCtxTime!=null){
+  var spacingMs=(t-v68Stats.lastCtxTime)*1000,minMs=0.75*beatMs();
+  if(spacingMs<minMs){v68Stats.droppedSpacing++;v68Stats.lastSpacingDrop={idx:idx,spacingMs:Math.round(spacingMs),minMs:Math.round(minMs),t:+t.toFixed(3),lastCtxTime:+v68Stats.lastCtxTime.toFixed(3),atPerf:Math.round(atPerf)};return true;} /* consumed, no retry burst */
+  v68Stats.lastSpacingMs=Math.round(spacingMs);
+  if(v68Stats.minCtxSpacingMs==null||spacingMs<v68Stats.minCtxSpacingMs)
+   v68Stats.minCtxSpacingMs=Math.round(spacingMs);
+ }
  var accent=isAccent(idx); /* v30 dong-dong-DA, rotates feet */
  var osc=ctx.createOscillator(),env=ctx.createGain();
  osc.connect(env);env.connect(A.duckGain);
  osc.type='sine';osc.frequency.value=accent?500:1000;
  var peak=1.0; /* v30 beat always 100%, accent is pitch */
- env.gain.setValueAtTime(0,Math.max(t,ctx.currentTime));
- env.gain.linearRampToValueAtTime(peak,Math.max(t,ctx.currentTime)+0.005);
- env.gain.exponentialRampToValueAtTime(0.001,Math.max(t,ctx.currentTime)+0.05); /* v33 old envelope: exp decay to 0.001 at +50ms */
- osc.start(Math.max(t,ctx.currentTime));osc.stop(Math.max(t,ctx.currentTime)+0.06); /* v33 old envelope: stop at +60ms */
- scheduledNodes.push({idx:idx,env:env,atPerf:atPerf});
- if(scheduledNodes.length>64)scheduledNodes=scheduledNodes.filter(function(n){return n.atPerf>performance.now()-500;});
+ env.gain.setValueAtTime(0,t);
+ env.gain.linearRampToValueAtTime(peak,t+0.005);
+ env.gain.exponentialRampToValueAtTime(0.001,t+0.05);
+ osc.start(t);osc.stop(t+0.06);
+ scheduledNodes.push({idx:idx,env:env,atPerf:atPerf,ctxTime:t,ctx:ctx});
+ if(scheduledNodes.length>64)scheduledNodes=scheduledNodes.filter(function(n){return n.ctx===ctx&&n.atPerf>performance.now()-500;});
+ v68Stats.lastCtx=ctx;v68Stats.lastCtxTime=t;v68LiveIdx[idx]={ctx:ctx,atPerf:atPerf};
+ if(idx%64===0)Object.keys(v68LiveIdx).forEach(function(k){if(+k<idx-64)delete v68LiveIdx[k];});
  counters.beatsScheduled++;
  A.beatCount=((idx+1-accentMod)%3+3)%3;A.nextNoteTime=t;
- if(window.__runproV29BeatHook)try{window.__runproV29BeatHook({idx:idx,side:sideOf(idx),freq:osc.frequency.value,accent:accent,peak:peak,atPerf:atPerf,ctxTime:t,attackMs:5,decayMs:50,stopMs:60,type:osc.type}); /* v33 envelope exposed */}catch(e){}
+ if(window.__runproV29BeatHook)try{window.__runproV29BeatHook({idx:idx,side:sideOf(idx),freq:osc.frequency.value,accent:accent,peak:peak,atPerf:atPerf,ctxTime:t,attackMs:5,decayMs:50,stopMs:60,type:osc.type,gen:v68Gen,verified:true});}catch(e){}
  return true;
 }
 function schedulerTick(){
  schedTimer=null;
  var st=status();
  if(grid.active&&st==='RUNNING'&&!AppState.state.isTimeWarping){
+  v68ClockSample(); /* v68 freeze/verify detection before any scheduling */
   var now=performance.now();
   if(beatPerf(grid.lastScheduled)>now+2000)grid.lastScheduled=Math.ceil(beatFloatAt(now))-1; /* v34 clock-jump guard */
   var look=document.hidden?2000:900; /* v32 lookahead survives voice/main-thread jank */
@@ -13565,6 +13672,11 @@ function needRecovery(){
 }
 function attemptRecovery(reason,gesture){
  if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ev('recover.deferred_voice',reason);try{window.__runproV64NotePendingRecovery&&__runproV64NotePendingRecovery(reason);}catch(e){}try{window.__runproCtxLog&&__runproCtxLog('attemptRecovery-deferred-voice',{reason:reason||'',gesture:!!gesture});}catch(e){}return Promise.resolve(false);} /* v58+v64 pending */
+ /* v68 single recovery generation: force-on in flight owns recovery;
+    concurrent attempts coalesce onto one promise (no parallel recreate) */
+ if(typeof v64InFlight!=='undefined'&&v64InFlight){v68Stats.coalesced++;return Promise.resolve(false);}
+ if(v68AttemptPromise){v68Stats.coalesced++;return v68AttemptPromise;}
+ var v68AttemptGen=v68Gen;
  counters.recoveryAttempts++;
  assertSession();
  var p=profile();
@@ -13591,8 +13703,9 @@ function attemptRecovery(reason,gesture){
  if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}
  ensureScheduler();
  var t0=A.ctx?A.ctx.currentTime:0;
- return new Promise(function(resolve){
+ var v68Promise=new Promise(function(resolve){
   setTimeout(function(){
+   if(v68AttemptGen!==v68Gen){v68Stats.staleGen++;resolve(false);return;} /* v68 superseded by force-on */
    if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ev('recover.delayed_deferred_voice',reason);try{window.__runproCtxLog&&__runproCtxLog('attemptRecovery-delayed-deferred-voice',{reason:reason||''});}catch(e){}resolve(false);return;} /* v58 recheck before recreate */
    var ok=!beatWanted()||(ctxHealthy()&&A.ctx.currentTime>t0+0.001&&A.isPlaying&&!A.isBeatMuted);
    if(!ok&&A.ctx&&(A.ctx.state!=='running'||(window.__runproV64CtxFrozen&&__runproV64CtxFrozen()))){
@@ -13600,12 +13713,16 @@ function attemptRecovery(reason,gesture){
        recreated on the FIRST failed verify (was attempt>=2, and
        suspended/frozen never recreated). Grid untouched: phase survives. */
     try{if(window.__runproV64RecreateCtx)__runproV64RecreateCtx([]);else{var old=A.ctx;A.unlock();if(old&&old!==A.ctx&&old.close)old.close().catch(function(){});counters.ctxRecreated++;}}catch(e){}
-    setTimeout(function(){resolve(!beatWanted()||ctxHealthy());},180);
+    setTimeout(function(){if(v68AttemptGen!==v68Gen){v68Stats.staleGen++;resolve(false);return;}
+     resolve(!beatWanted()||ctxHealthy());},180);
     return;
    }
    resolve(ok);
   },gesture?120:200);
  });
+ v68AttemptPromise=v68Promise;
+ v68Promise.then(function(){if(v68AttemptPromise===v68Promise)v68AttemptPromise=null;});
+ return v68Promise;
 }
 function flashStale(){
  var p=profile();if(!p.stepOn||status()!=='RUNNING'||document.hidden)return false;
@@ -13620,6 +13737,7 @@ function scheduleNextRecovery(reason){
 }
 function runRecovery(reason,gesture){
  if(status()!=='RUNNING'){state='OK';attempt=0;return Promise.resolve(true);}
+ if(typeof v64InFlight!=='undefined'&&v64InFlight){v68Stats.coalesced++;return Promise.resolve(false);} /* v68 force owns recovery */
  if(speaking||(window.__runproVoiceActive&&__runproVoiceActive())){ /* v58: no gesture exception */ try{window.__runproCtxLog&&__runproCtxLog('runRecovery-deferred-voice',{reason:reason||'',gesture:!!gesture});}catch(e){}
   /* During voice: at most one early attempt (handled in onVoiceStart);
      do not fight speech for the audio session. Voice end re-runs this. */
@@ -13752,6 +13870,8 @@ function v64RecreateCtx(steps){
  var ok=false;try{ok=!!A.unlock();}catch(e){}
  if(old&&old!==A.ctx&&old.close){try{var cp=old.close();if(cp&&cp.catch)cp.catch(function(){});}catch(e){}}
  counters.ctxRecreated++;v64Hits.recreated++;
+ v68Stats.verified=false;v68Stats.lastCtxTime=null;v68Stats.lastCtx=null;
+ v68Sample={ctx:A.ctx,t:A.ctx?A.ctx.currentTime:null,perf:performance.now()}; /* v68 new clock unverified */
  steps.push('recreate:'+(ok&&A.ctx?A.ctx.state:'fail'));
  v64CtxSample={t:A.ctx?A.ctx.currentTime:null,advanceAt:Date.now()};
  return !!(ok&&A.ctx);}
@@ -13766,8 +13886,12 @@ function v64SetGait4(source){
  A.isBeatMuted=false;}
 function v64ExecuteForceOn(entry,source){
  var steps=entry.steps;
+ var gen=++v68Gen;entry.gen=gen; /* v68: supersedes any parallel recovery */
+ var tl=v68Log({gen:gen,source:source||'',action:'force-on',steps:steps,
+  beatsScheduled:counters.beatsScheduled,ctxState:A.ctx?A.ctx.state:null,
+  ctxTime:A.ctx?+A.ctx.currentTime.toFixed(3):null});
  v64SetGait4(source);steps.push('gait4');
- try{cancelFutureNotes(performance.now());}catch(e){}
+ try{cancelFutureNotes(performance.now());}catch(e){} /* v68 cancel unheard lookahead */
  var recreated=false;
  if(!A.ctx||A.ctx.state==='interrupted'||A.ctx.state==='closed'){
   recreated=v64RecreateCtx(steps);}
@@ -13777,43 +13901,54 @@ function v64ExecuteForceOn(entry,source){
  else if(window.__runproV64CtxFrozen()){
   steps.push('frozen-running');recreated=v64RecreateCtx(steps);}
  else steps.push('ctx-running');
- anchorGrid(nextSide(),90,grid.bpm||A.bpm||120);steps.push('anchor');
- A.isPlaying=true;A.isArmed=true;A.gunFired=true;
- if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}
- ensureScheduler();steps.push('scheduler');
  state='RECOVERING';
+ /* v68: verify the ctx clock is advancing BEFORE anchor/scheduler.
+    v66 device log anchored+schedulerd first, then recreated: the beats
+    queued on the unverified clock mashed into the first seconds. */
  var t0=A.ctx?A.ctx.currentTime:0,beats0=counters.beatsScheduled;
- setTimeout(function(){
-  var ok=!!(A.ctx&&A.ctx.state==='running'&&A.ctx.currentTime>t0+0.001&&A.isPlaying&&!A.isBeatMuted);
-  entry.verify={ok:ok,ctxState:A.ctx?A.ctx.state:null,
+ function finish(ok,escalated){
+  entry.verify={ok:ok,escalated:!!escalated,gen:gen,
+   ctxState:A.ctx?A.ctx.state:null,
    ctxAdvanced:!!(A.ctx&&A.ctx.currentTime>t0+0.001),
    beatsScheduled:counters.beatsScheduled-beats0,recreated:recreated};
+  tl.verify=entry.verify;tl.beatsAfter=counters.beatsScheduled;
   if(ok){state='OK';attempt=0;v64Unverified=false;v64ReturnSnap=null;
-   v64Hits.verified++;entry.decision='force-on-verified';}
-  else if(!recreated&&!v64VoiceActive()&&status()==='RUNNING'){
-   /* resume did not take: escalate to recreate once, verify again */
-   steps.push('verify-failed-escalate');v64RecreateCtx(steps);
-   anchorGrid(nextSide(),90,grid.bpm||A.bpm||120);
-   A.isPlaying=true;A.isArmed=true;A.gunFired=true;
-   if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}ensureScheduler();
-   var t1=A.ctx?A.ctx.currentTime:0;
-   setTimeout(function(){
-    var ok2=!!(A.ctx&&A.ctx.state==='running'&&A.ctx.currentTime>t1+0.001&&A.isPlaying);
-    entry.verify={ok:ok2,escalated:true,ctxState:A.ctx?A.ctx.state:null,
-     ctxAdvanced:!!(A.ctx&&A.ctx.currentTime>t1+0.001)};
-    if(ok2){state='OK';attempt=0;v64Unverified=false;v64ReturnSnap=null;
-     v64Hits.verified++;entry.decision='force-on-verified-after-recreate';}
-    else{state='NEEDS_GESTURE';v64Hits.verifyFailed++;
-     entry.decision='force-on-verify-failed';attempt=1;
-     scheduleNextRecovery('v64-force-verify');}
-    entry.after=v64Snap();v64InFlight=false;
-   },350);
-   return;}
+   v64Hits.verified++;
+   entry.decision=escalated?'force-on-verified-after-recreate':'force-on-verified';}
   else{state='NEEDS_GESTURE';v64Hits.verifyFailed++;
    entry.decision='force-on-verify-failed';attempt=1;
    scheduleNextRecovery('v64-force-verify');}
   entry.after=v64Snap();v64InFlight=false;
- },300);
+ }
+ function startBeats(escalated){
+  steps.push('verify-ok');
+  v68ResumeGrid(steps); /* phase-keep or anchor, only now */
+  A.isPlaying=true;A.isArmed=true;A.gunFired=true;
+  if(schedTimer){clearTimeout(schedTimer);schedTimer=null;}
+  ensureScheduler();steps.push('scheduler');
+  finish(true,escalated);
+ }
+ function poll(escalated,deadline){
+  setTimeout(function(){
+   if(gen!==v68Gen){v68Stats.staleGen++;steps.push('stale-gen');
+    entry.after=v64Snap();v64InFlight=false;return;}
+   if(v64VoiceActive()&&status()==='RUNNING'){
+    /* voice started mid-verify: zero further ctx ops, queue the force */
+    steps.push('deferred-voice-midverify');
+    v64PendingForce={at:Date.now(),source:source||''};
+    v64Hits.deferredVoice++;entry.decision='deferred-voice-pending';
+    entry.after=v64Snap();v64InFlight=false;return;}
+   var ok=!!(A.ctx&&A.ctx.state==='running'&&A.ctx.currentTime>t0+0.001&&
+    v68ClockSample()&&!A.isBeatMuted);
+   if(ok){startBeats(escalated);return;}
+   if(Date.now()<deadline){poll(escalated,deadline);return;}
+   if(!recreated&&!escalated&&status()==='RUNNING'){
+    steps.push('verify-failed-escalate');recreated=v64RecreateCtx(steps);
+    t0=A.ctx?A.ctx.currentTime:0;poll(true,Date.now()+450);return;}
+   finish(false,escalated);
+  },60);
+ }
+ poll(false,Date.now()+360);
 }
 function v64ForceOn(source){
  var entry=v64Push({at:Date.now(),source:source||'',action:'force-on',
@@ -13924,7 +14059,7 @@ A.hardReset=function(){counters.legacyDelegated++;
  if(status()==='RUNNING'){attempt=0;runRecovery('hardReset',false);}
  else if(A.ctx&&A.ctx.state!=='running'&&!(window.__runproVoiceActive&&__runproVoiceActive())){assertSession();try{var p=A.ctx.resume();if(p&&p.catch)p.catch(function(){});}catch(e){}}};
 A.recoverAfterBackground=function(gesture){attempt=0;return runRecovery('background',!!gesture);};
-A.reAnchor=function(){if(status()==='RUNNING')anchorGrid('left',70,grid.bpm);};
+A.reAnchor=function(){if(status()==='RUNNING')v68ResumeGrid(null);}; /* v68 phase-keep, no phase jump */
 A.armSync=function(side){A.isArmed=true;try{window.__runproBeatIntent=true;}catch(e){}
  anchorGrid(side==='right'?'right':'left',80,grid.bpm||A.bpm||120);A.isPlaying=true;ensureScheduler();};
 A.getVisualPhase=function(){if(!grid.active)return null;
@@ -13980,7 +14115,7 @@ watchTimer=setInterval(function(){
   var st=status();
   if(st!==lastStatus){ev('status',lastStatus+'->'+st);
    if(st==='RUNNING'){attempt=0;
-    if(grid.active&&performance.now()-grid.lastFlashAt>2500&&grid.lastFlashAt>0)anchorGrid(nextSide(),90,grid.bpm);
+    if(grid.active&&performance.now()-grid.lastFlashAt>2500&&grid.lastFlashAt>0)v68ResumeGrid(null); /* v68 phase-keep */
     runRecovery('status-running',false);}
    if(st==='PAUSED'||st==='STOPPED'){speaking=false;grid.active=false;cancelFutureNotes(performance.now());
     if(beatYield){beatYield=null;logBeatYield('release',{reason:'status-'+st});}} /* v51 never resurrect */
@@ -15167,7 +15302,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v67',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v74',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -15182,6 +15317,10 @@ window.__RUNPRO_V38__={VERSION:'38.0',
     try { payload.v65 = window.__runproV65Debug ? __runproV65Debug() : null; } catch (e) { payload.v65 = null; } /* v65 energy panel */
     try { payload.v66 = window.__runproV66Debug ? __runproV66Debug() : null; } catch (e) { payload.v66 = null; } /* v66 preview decision chain */
     try { payload.v67 = window.__runproV67Debug ? __runproV67Debug() : null; } catch (e) { payload.v67 = null; } /* v67 proto registry */
+    try { payload.v68 = window.__runproV68Debug ? __runproV68Debug() : null; } catch (e) { payload.v68 = null; } /* v68 beat timeline + energy panel */
+    try { payload.v69 = window.__runproV69Debug ? __runproV69Debug() : null; } catch (e) { payload.v69 = null; } /* v69 energy redesign */
+    try { payload.v72 = window.__runproV72Debug ? __runproV72Debug() : null; } catch (e) { payload.v72 = null; } /* v72 dedup + main-bar heading */
+    try { payload.v74 = window.__runproV74Debug ? __runproV74Debug() : null; payload.v73 = payload.v74; } catch (e) { payload.v74 = null; payload.v73 = null; } /* v74 fuel identity */
     payload.beatYieldLog = (window.__runproBeatYieldLog || []).slice();
     if (final) {
       try {
@@ -17092,14 +17231,29 @@ window.__runproV63Debug=function(){
 </script>
 
 
-<style id="runpro-v65-style">
-/* v65 energy panel: scoped, true-proportion bars, outside legends */
-.v65-wrap{width:100%;min-width:0;box-sizing:border-box;margin-top:8px}
-.v65-wrap *{box-sizing:border-box}
-.v65-toggle{width:100%;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:#16181d;border:1px solid #2a2d33;border-radius:10px;color:var(--text-main,#fff);font-size:.92rem;font-weight:700;line-height:1.35;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.v65-toggle:focus-visible,.v65-collapse:focus-visible{outline:2px solid var(--neon-blue,#0A84FF);outline-offset:2px}
-.v65-chev{flex:0 0 auto;width:20px;height:20px;transition:transform .2s ease}
-.v65-toggle[aria-expanded="true"] .v65-chev{transform:rotate(180deg)}
+<style id="runpro-v68-style">
+/* v68 energy full-screen (calc/bars from v65): true-proportion bars */
+#v68EnergyOverlay{position:fixed;inset:0;z-index:450;background:#000;color:var(--text-main,#fff);overflow-y:auto;overflow-x:hidden;display:none;box-sizing:border-box;padding:var(--v68-pad-top,12px) 18px var(--v68-pad-bottom,28px);-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#v68EnergyOverlay.show{display:block}
+#v68EnergyOverlay *{box-sizing:border-box}
+#v68EnergyContent{max-width:640px;margin:0 auto;width:100%;min-width:0;overflow-wrap:anywhere}
+.v68-hero{text-align:center;padding:10px 0 4px}
+.v68-hero-label{font-size:.95rem;font-weight:800;color:var(--gray-light,#D1D1D6);letter-spacing:.04em}
+.v68-hero-num{display:flex;align-items:baseline;justify-content:center;gap:8px;line-height:1.05}
+.v68-hero-kcal{font-size:clamp(3.2rem,17vw,5.2rem);font-weight:950;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.v68-hero-unit{font-size:1.1rem;font-weight:800;color:var(--neon-green,#32D74B)}
+.v68-capsule{border-radius:16px;padding:11px 14px;margin:8px 0;font-size:.92rem;font-weight:700;line-height:1.5}
+.v68-capsule.half{background:#14251a;border:1px solid #245c38}
+.v68-capsule.all{background:#12233a;border:1px solid #1f4a73}
+.v68-tapclose{text-align:center;color:var(--gray,#A8A8AD);font-size:.82rem;font-weight:700;margin:18px 0 4px}
+.v68-entry{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.v68-entry:focus-visible{outline:2px solid var(--neon-blue,#0A84FF);outline-offset:2px}
+#v68MqMirror{position:fixed;left:0;right:0;top:var(--v68-mq-top,12px);height:38px;overflow:hidden;pointer-events:none;z-index:5;opacity:0;display:flex;align-items:center;transition:opacity .25s ease .2s;background:rgba(0,0,0,.85)}
+#v68MqMirror.show{opacity:1}
+#v68MqMirrorTxt{display:inline-block;white-space:nowrap;padding-left:100%;font-size:.95rem;font-weight:900;color:#f2f2f7;text-shadow:0 1px 6px #000}
+#v68MqMirror.show #v68MqMirrorTxt{animation:v68Mq var(--v68mq,4.5s) linear .2s 1 both}
+@keyframes v68Mq{from{transform:translateX(0)}to{transform:translateX(-100%)}}
+@media (prefers-reduced-motion:reduce){#v68MqMirror.show #v68MqMirrorTxt{animation:none;padding-left:0;width:100%;text-align:center}}
 .v65-panel{width:100%;min-width:0;padding:14px 2px 6px;color:var(--text-main,#fff);overflow-wrap:anywhere}
 .v65-panel[hidden]{display:none!important}
 .v65-h{font-size:1rem;font-weight:800;line-height:1.4;margin:14px 0 6px}
@@ -17120,11 +17274,33 @@ window.__runproV63Debug=function(){
 .v65-capsule{border-radius:16px;padding:11px 14px;margin:8px 0;font-size:.92rem;font-weight:700;line-height:1.5}
 .v65-capsule.half{background:#14251a;border:1px solid #245c38}
 .v65-capsule.all{background:#12233a;border:1px solid #1f4a73}
-.v65-collapse{width:100%;min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;margin-top:14px;padding:10px 12px;background:#16181d;border:1px solid #2a2d33;border-radius:10px;color:var(--text-main,#fff);font-size:.92rem;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent}
-@media (prefers-reduced-motion:reduce){.v65-chev{transition:none}}
+/* v69: one hero bar (same heat split/colors/order as entry strip),
+   one takeaway sentence, two thin bars. No duplicate rows. */
+.v69-mainbar{display:flex;width:100%;height:72px;border-radius:14px;overflow:hidden;background:#1c1c1e;margin:6px 0 8px;transform-origin:top left;will-change:transform}
+.v69-seg{flex-basis:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;white-space:nowrap;font-size:1.45rem;font-weight:900;font-variant-numeric:tabular-nums}
+.v69-seg span{padding:0 3px}
+.v69-lbl{display:flex;justify-content:space-between;gap:12px;font-weight:850;font-size:.95rem;font-variant-numeric:tabular-nums}.v69-lbl>span{min-width:0;overflow-wrap:anywhere}.v69-lbl>span:last-child{text-align:right}.v68-hero-approx{font-size:1.6rem;font-weight:800;color:var(--gray,#A8A8AD);align-self:center}
+.v69-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:.92rem;font-weight:800;color:var(--gray-light,#D1D1D6);margin:14px 0 6px}.v69-h .v70-sum{font-weight:750;color:var(--gray,#A8A8AD);font-size:.86rem;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.v69-thin{display:flex;width:100%;height:26px;border-radius:8px;overflow:hidden;background:#1c1c1e}
+.v69-thin>div{flex-basis:0;min-width:0}
+.v69-line{margin-top:7px;font-size:1rem;line-height:1.45;font-variant-numeric:tabular-nums}
+.v69-eat{margin-top:14px;border-radius:16px;padding:12px 14px;background:#12233a;border:1px solid #1f4a73;font-size:1rem;font-weight:780;line-height:1.5}
+.v69-fade{animation:v69Fade .38s ease both}
+@keyframes v69Fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.v69-fade{animation:none}}
+@media (max-width:360px){.v69-lbl{font-size:.84rem}.v69-seg{font-size:1.2rem}}
+@media (max-height:760px){.v68-hero-kcal{font-size:clamp(2.6rem,14vw,4rem)}.v69-mainbar{height:58px}.v69-h{margin-top:15px}}
+/* v70: every thin-bar segment labeled in place, same color/order,
+   under the bar so narrow segments never need guessing. */
+.v70-seglabs{display:grid;gap:2px 8px;margin-top:6px}
+.v70-seglab{display:flex;align-items:baseline;gap:5px;min-width:0;font-size:.86rem;font-weight:800;line-height:1.35;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.v70-seglab .v70-dot{flex:0 0 auto;width:9px;height:9px;border-radius:3px;align-self:center}
+.v70-seglab b{white-space:nowrap;font-weight:900}
+@media (max-width:360px){.v70-seglab{font-size:.78rem;gap:4px}}
+/* v68: no toggle/collapse buttons */
 </style>
-<script id="runpro-v65-energy-panel">
-/* v65 energy panel (pre/post breakdown). Pure calc + render layer.
+<script id="runpro-v68-energy-panel">
+/* v68 energy full-screen (pre/live/post). Pure calc + render layer.
    Same-source inputs only: pre = simulatePhysics(snapshot);
    post = actual showSummaryModal args. Visual only. */
 (function(){'use strict';
@@ -17139,7 +17315,7 @@ function r2(v){return Math.round(v*100)/100;}
 /* ---------- pure calc (SPEC v65 numeric contract) ---------- */
 function calc(input){
  input=input||{};
- var mode=input.mode==='post'?'post':'pre';
+ var mode=input.mode==='post'?'post':(input.mode==='live'?'live':'pre'); /* v68 live */
  var fCal=Math.max(0,num(input.fCal)),cCal=Math.max(0,num(input.cCal));
  var distKm=Math.max(0,num(input.distKm)),minutes=Math.max(0,num(input.minutes));
  var avgHr=Math.max(0,num(input.avgHr)),maxHr=Math.max(0,num(input.maxHr));
@@ -17163,22 +17339,27 @@ function calc(input){
  var shareRatio=hrRatio!==null?hrRatio:intensity;
  var glycogenShare=clamp(0.35+Math.max(0,shareRatio-0.55)*0.75,0.35,0.85);
  var grossDraw=cCal/4.1*glycogenShare;
- var left,eatenBack,netTaken,hasActualLeft=Number.isFinite(Number(gly.left))&&gly.left!==null&&gly.left!==undefined&&gly.left!=='';
- if(hasActualLeft){
-  left=clamp(num(gly.left),0,capacity);
-  eatenBack=Math.min(intake,Math.max(0,capacity-left));
-  netTaken=Math.max(0,capacity-left-eatenBack);
- }else{
-  left=clamp(capacity-grossDraw+intake,0,capacity);
-  eatenBack=Math.min(intake,Math.max(0,capacity-left));
-  netTaken=Math.max(0,capacity-left-eatenBack);
- }
+ var left,eatenBack,netTaken,originalLeft,excessIntake,hasActualLeft=Number.isFinite(Number(gly.left))&&gly.left!==null&&gly.left!==undefined&&gly.left!=='';
+ var absorbed=Math.max(0,intake-undigested); /* v73: still-absorbing is pending, not yet back in store */
+ if(hasActualLeft){left=clamp(num(gly.left),0,capacity);}
+ else{left=clamp(capacity-grossDraw+absorbed,0,capacity);}
+ /* v74 store identity: refilled + netUsed + originalLeft = capacity.
+    netUsed is the remaining stock deficit (capacity-left); refilled is
+    absorbed fuel now sitting in the store (capped by what was drawn);
+    originalLeft is untouched original stock, stable before/after fuel
+    is scheduled so the two screenshots reconcile (0+104+246 ->
+    90+14+246, left 246 -> 336). v73 capped eatenBack at the deficit,
+    mislabelling netUsed (14) as eaten and zeroing the used segment. */
+ netTaken=clamp(capacity-left,0,capacity);
+ eatenBack=Math.min(absorbed,grossDraw,left);
+ excessIntake=Math.max(0,absorbed-eatenBack);
+ originalLeft=Math.max(0,left-eatenBack);
  var usable=Math.max(0,left-floor);
  var drawRate=distKm>0?grossDraw/distKm:0;
  var rangeKm=drawRate>0?usable/drawRate:0;
  var glycoWaterOrg=netTaken*4;
  var sweatRateLh=clamp(0.35+intensity*0.9,0.35,1.4)*(weightKg/70);
- var sweatG=Math.round(sweatRateLh*(minutes/60)*1000/10)*10;
+ var sweatG=sweatRateLh*(minutes/60)*1000; /* v73: no 10g jump; display allocation rounds */
  var waterLoss=netTaken*3+sweatG;
  var totalDrop=bodyFatG+glycoWaterOrg+sweatG;
  var fatRateKm=distKm>0?fatG/distKm:0,carbRateKm=distKm>0?carbG/distKm:0;
@@ -17190,7 +17371,7 @@ function calc(input){
   fatG:fatG,carbG:carbG,fatPct:fatPct,carbPct:carbPct,
   fatGramPct:fatPct,carbGramPct:carbPct,bodyFatG:bodyFatG,
   capacity:capacity,floor:floor,glycogenShare:glycogenShare,
-  grossDraw:grossDraw,eatenBack:eatenBack,netTaken:netTaken,left:left,
+  grossDraw:grossDraw,eatenBack:eatenBack,netTaken:netTaken,left:left,originalLeft:originalLeft,absorbed:absorbed,excessIntake:excessIntake,
   undigested:undigested,intakeCarbsG:intake,waterMl:waterMl,
   usable:usable,drawRateGPerKm:drawRate,rangeKm:rangeKm,rangeMi:rangeKm/MI,
   range:unit==='imperial'?rangeKm/MI:rangeKm,
@@ -17199,11 +17380,11 @@ function calc(input){
   fatRateGPerKm:fatRateKm,carbRateGPerKm:carbRateKm,
   fatRate:fatRateKm*rateFactor,carbRate:carbRateKm*rateFactor,
   oilTbsp:fatG/14,toastSlices:carbG/14,
-  eatHalfG:carbG*0.5,eatAllG:carbG,
-  eatHalfToast:carbG*0.5/14,eatAllToast:carbG/14,
+  eatHalfG:Math.max(0,carbG-intake)*0.5,eatAllG:Math.max(0,carbG-intake),eatCovered:intake>=carbG&&carbG>=1,
+  eatHalfToast:Math.max(0,carbG-intake)*0.5/14,eatAllToast:Math.max(0,carbG-intake)/14,
   weightKg:weightKg,smm:smm,avgHr:avgHr,maxHr:maxHr,
   hasActualLeft:hasActualLeft,
-  identity:eatenBack+netTaken+left
+  identity:eatenBack+netTaken+originalLeft
  };
  lastCalc={mode:mode,basis:out.basis,
   inputs:{mode:mode,fCal:fCal,cCal:cCal,distKm:distKm,minutes:minutes,
@@ -17214,7 +17395,7 @@ function calc(input){
   outputs:{fatG:r2(fatG),carbG:r2(carbG),fatPct:r1(fatPct),carbPct:r1(carbPct),
    bodyFatG:r1(bodyFatG),capacity:r1(capacity),floor:r1(floor),
    grossDraw:r1(grossDraw),eatenBack:r1(eatenBack),netTaken:r1(netTaken),
-   left:r1(left),undigested:r1(undigested),usable:r1(usable),
+   left:r1(left),originalLeft:r1(originalLeft),absorbed:r1(absorbed),excessIntake:r1(excessIntake),undigested:r1(undigested),usable:r1(usable),
    rangeKm:r1(rangeKm),glycoWaterOrg:r1(glycoWaterOrg),
    waterLoss:r1(waterLoss),sweatG:sweatG,totalDrop:r1(totalDrop),
    fatRate:r2(out.fatRate),carbRate:r2(out.carbRate),
@@ -17225,7 +17406,9 @@ function calc(input){
 
 /* ---------- copy (CONFLICTS-UX section 3) ---------- */
 var T={
- zh:{open:'點開看拆解',hide:'收起拆解',
+ zh:{heroPre:'預計消耗',heroLive:'已消耗',heroPost:'總消耗',tapClose:'點一下關閉',
+  fatCarbTitle:'脂肪與碳水',weightTitle:'體重與水',eatTitle:'吃回來',
+  legendLive:'到目前為止燒掉這些（模型估算）',
   titleA:'消耗拆解：脂肪、碳水與體重',
   legendPre:'跑完預計會燒掉這些（模型估算）',legendPost:'這場實際燒掉這些（模型估算）',
   ratioNote:'下面換算成克數，所以比例和上面熱量條不同。',
@@ -17235,14 +17418,14 @@ var T={
   oil:'約等於 {n} 湯匙油的脂肪量',
   toast:'約等於 {n} 片吐司的碳水量（一片約 14 g 碳水）',
   dropTitle:'體重約少 {g} g（未扣喝水）',
-  bodyFat:'體脂（含水分）',glycoWater:'肝醣＋綁住的水',sweat:'流汗（約）',
+  bodyFat:'體脂（含水分）',glycoWater:'存的碳水＋綁住的水',sweat:'流汗（約）',
   conclusion:'掉的體重裡約 {w} g 是水，喝水就會回升；約 {f} g 是體脂，不會因喝水回來。',
   waterNote:'已記錄飲水 {ml} ml，實際掉重會再少約 {g} g。',
   rehydrate:'跑後記得補水。',
-  titleB:'肝醣庫存（身體存的碳水）',
-  capacity:'你的肝醣庫存（依骨骼肌估算）共 {g} g',
-  eatenBack:'吃進去補回來',taken:'從庫存扣掉',left:'還剩',
-  battery:'電池 % 只算「還能用」的部分，保留底線 {g} g 不算。',
+  titleB:'身體存的碳水',
+  capacity:'身體存的碳水（肝醣）共 {g} g，依骨骼肌估算',
+  eatenBack:'吃進去補回來',taken:'從存量扣掉',left:'還剩',
+  battery:'能量 % 只算「還能用」的部分，保留底線 {g} g 不算。',
   fullStore:'假設開跑時庫存是滿的。',
   absorbing:'剛吃下、還在吸收約 {g} g',
   intakeNote:'吃進去共 {a} g，其中補回庫存 {b} g。',
@@ -17251,8 +17434,10 @@ var T={
   capHalf:'想繼續減脂：吃回約一半碳水 {g} g（約 {n} 片吐司）',
   capAll:'想完全恢復：吃回全部碳水 {g} g（約 {n} 片吐司）',
   capNote:'這是跑後一餐的參考，不是醫囑；減脂看全天總量。',
-  disclaimer:'模型估算，不是量測；脂肪＋碳水兩類估算，蛋白質約占 3% 未分開計。流汗依時長與強度估算，未計室溫；掉重未扣喝水與尿液。'},
- en:{open:'Tap for breakdown',hide:'Hide breakdown',
+  estimateAria:'數字為模型估算，不是量測；掉重未扣喝水。',storeLine:'還剩 {g} g · 約夠跑 {d} {u}',storePre:'跑完還剩 {g} g',storePost:'還剩 {g} g',weightLine:'約少 {t} g（水 {w} · 體脂 {f}）',eatRange:'跑後再吃回約 {a}–{b} g 碳水（一半到全部{deduct}），看你想減脂還是完全恢復。',eatDeduct:'，已扣補給 {g} g',eatCovered:'已排補給 {g} g 已涵蓋這場燒掉的碳水，跑後不用再特地吃回。',storeHead:'剩 {l} / 共 {g} g',segEaten:'補回來',segUsed:'淨用掉',segLeft:'原本還剩',segBodyFat:'體脂',segCarbWater:'碳水＋水',segSweat:'流汗約',storeTotal:'共 {g} g',weightTotal:'約少 {g} g',burnTitle:'燒掉的能量',fatShare:'脂肪佔 {p}%'},
+ en:{heroPre:'Expected burn',heroLive:'Burned so far',heroPost:'Total burn',tapClose:'Tap anywhere to close',
+  fatCarbTitle:'Fat & carbs',weightTitle:'Weight & water',eatTitle:'Eating back',
+  legendLive:'Burned so far (estimate)',
   titleA:'Burn breakdown: fat, carbs & weight',
   legendPre:'Expected burn for this run (estimate)',legendPost:'Actual burn this run (estimate)',
   ratioNote:'Converted to grams below, so the split differs from the calorie bar above.',
@@ -17262,14 +17447,14 @@ var T={
   oil:'≈ the fat in {n} tbsp of oil',
   toast:'≈ the carbs in {n} slices of toast (1 slice ≈14 g carbs)',
   dropTitle:'≈{g} g lighter (drinks not subtracted)',
-  bodyFat:'Body fat (incl. water)',glycoWater:'Glycogen + its water',sweat:'Sweat (approx.)',
+  bodyFat:'Body fat (incl. water)',glycoWater:'Stored carbs + their water',sweat:'Sweat (approx.)',
   conclusion:'≈{w} g of the loss is water and returns when you drink; ≈{f} g is body fat and does not.',
   waterNote:'Recorded drinks: {ml} ml, so the actual loss is about {g} g less.',
   rehydrate:'Remember to rehydrate.',
-  titleB:'Glycogen store (stored carbs)',
-  capacity:'Your glycogen store (estimated from muscle mass): {g} g in total',
+  titleB:'Stored carbs',
+  capacity:'Stored carbs (glycogen): {g} g in total, estimated from muscle mass',
   eatenBack:'Eaten back',taken:'Taken from store',left:'Left',
-  battery:'Battery % counts only the usable part; the {g} g reserve floor is excluded.',
+  battery:'Energy % counts only the usable part; the {g} g reserve floor is excluded.',
   fullStore:'Assumes a full store at the start.',
   absorbing:'Just eaten, still absorbing ≈{g} g',
   intakeNote:'Eaten in total: {a} g, of which {b} g went back into the store.',
@@ -17278,12 +17463,43 @@ var T={
   capHalf:'Fat-loss goal: eat back about half the carbs, {g} g (≈{n} slices of toast)',
   capAll:'Full recovery: eat back all the carbs, {g} g (≈{n} slices of toast)',
   capNote:'A guide for your post-run meal, not medical advice; fat loss depends on your whole day.',
-  disclaimer:'Model estimates, not measurements. Fat + carbs only; protein (~3%) is not split out. Sweat is estimated from duration and effort; room temperature not included. Weight change excludes drinks and urine.'}
+  estimateAria:'Figures are model estimates, not measurements. Weight change excludes drinks.',storeLine:'{g} g left · enough for about {d} {u} more',storePre:'{g} g left after this run',storePost:'{g} g left',weightLine:'About {t} g lighter (water {w} · body fat {f})',eatRange:'Eat back about {a}–{b} g more carbs after (half to all{deduct}), depending on fat-loss or full recovery.',eatDeduct:', {g} g of fuel already counted',eatCovered:'Planned fuel ({g} g) already covers the carbs burned; no extra eat-back needed.',storeHead:'{l} / {g} g left',segEaten:'Refilled',segUsed:'Net used',segLeft:'Original left',segBodyFat:'Body fat',segCarbWater:'Carbs + water',segSweat:'Sweat \u2248',storeTotal:'{g} g total',weightTotal:'\u2248{g} g lighter',burnTitle:'Energy burned',fatShare:'{p}% from fat'}
 };
 function fill(str,map){return str.replace(/\{(\w+)\}/g,function(m,k){return map[k]!==undefined?map[k]:m;});}
 function f0(v){return Math.round(num(v)).toLocaleString('en-US');}
 function f1(v){return (Math.round(num(v)*10)/10).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});}
 function f2(v){return (Math.round(num(v)*100)/100).toFixed(2);}
+/* v73 display consistency: largest-remainder allocation so shown parts
+   always add up to the shown total; adaptive decimals so a non-zero
+   early value never renders as 0.0 / 0. */
+function allocParts(vals,scale){
+ var sc=scale||1,tot=Math.round(vals.reduce(function(a,v){return a+Math.max(0,num(v));},0)*sc);
+ var base=vals.map(function(v){return Math.floor(Math.max(0,num(v))*sc);});
+ var rem=tot-base.reduce(function(a,v){return a+v;},0);
+ var order=vals.map(function(v,i){return{i:i,frac:Math.max(0,num(v))*sc-base[i]};})
+  .sort(function(a,b){return b.frac-a.frac||a.i-b.i;});
+ for(var k=0;k<order.length&&rem>0;k++){base[order[k].i]++;rem--;}
+ return{total:tot/sc,parts:base.map(function(v){return v/sc;})};
+}
+function fmtAlloc(v,scale){
+ if(scale===10)return (Math.round(num(v)*10)/10).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
+ return f0(v);
+}
+function fmtGram(v){ /* main-bar grams: never fake 0.0 */
+ var g=Math.max(0,num(v));
+ if(g>0&&g<0.005)return '<0.01 g';
+ if(g<1)return (Math.round(g*100)/100).toFixed(2)+' g';
+ return f1(g)+' g';
+}
+function fmtSegGram(v,scale,raw){
+ var g=Math.max(0,num(v)),r=raw===undefined?g:Math.max(0,num(raw));
+ if(scale===10){
+  if(r>0&&g<0.05)return '<0.1 g'; /* allocated 0.0 but real >0 */
+  return f1(g)+' g';
+ }
+ if(r>0&&g<0.5)return '<1 g';
+ return f0(g)+' g';
+}
 
 /* ---------- render ---------- */
 var C={fat:'#FFD60A',carb:'#0A84FF',green:'#32D74B',gray:'#3a3f47',sweat:'#5E8B9E'};
@@ -17297,58 +17513,132 @@ function legend(items){
   return '<span class="v65-leg"><span class="v65-dot" style="background:'+it.color+'"></span>'+it.name+' <b>'+it.val+'</b></span>';
  }).join('')+'</div>';
 }
+function thinBar(segs){
+ /* v73: normalize widths to share % (raw grams as flex-grow left an
+    unlabeled dark remainder when the total was <1g); every >0 segment
+    gets a label; label grams are largest-remainder allocated so they
+    add up to the heading total. Small totals use 0.1g allocation. */
+ var tot=segs.reduce(function(a,sg){return a+Math.max(0,num(sg.g));},0);
+ var scale=segs[0]&&segs[0]._forceScale?segs[0]._forceScale:(tot<20?10:1);
+ var alloc=allocParts(segs.map(function(sg){return sg.g;}),scale);
+ segs.forEach(function(sg,i){sg._disp=alloc.parts[i];sg._scale=scale;});
+ var aria=segs.filter(function(sg){return sg._forceShow||num(sg.g)>0.0005;}).map(function(sg){
+  return sg.name+' '+fmtSegGram(sg._disp,scale,sg.g);}).join(', ');
+ return '<div class="v69-thin" role="img" aria-label="'+aria+'">'+segs.map(function(sg){
+  var w=tot>0?Math.max(0,num(sg.g))/tot*100:0;
+  return '<div data-seg="'+sg.key+'" data-color="'+sg.color+'" style="flex:0 0 '+w.toFixed(2)+'%;background:'+sg.color+'"></div>';
+ }).join('')+'</div>'+segLabels(segs);
+}
+var v70LabelHit=false;
+function segLabels(segs){
+ var vis=segs.filter(function(sg){return sg._forceShow||num(sg.g)>0.0005;}); /* v74 three segments never disappear */
+ if(!vis.length)return '';
+ if(!v70LabelHit){v70LabelHit=true;hit('v70-seg-labels');}
+ hit('v73-seg-alloc');
+ return '<div class="v70-seglabs" style="grid-template-columns:repeat('+vis.length+',minmax(0,1fr))">'
+  +vis.map(function(sg){
+   return '<span class="v70-seglab" data-seg="'+sg.key+'" data-color="'+sg.color+'" style="color:'+(sg.fg||sg.color)+'">'
+    +'<span class="v70-dot" style="background:'+sg.color+'"></span>'
+    +'<span>'+sg.name+' <b>'+fmtSegGram(sg._disp!==undefined?sg._disp:sg.g,sg._scale||1,sg.g)+'</b></span></span>';
+  }).join('')+'</div>';
+}
 function renderHTML(o){
  var t=T[o.lang],imp=o.unit==='imperial',du=imp?'mi':'km';
- var rateUnit=imp?'g/mi':'g/km';
- var fatRateTxt=o.distKm>0?f2(o.fatRate)+' '+rateUnit:'—';
- var carbRateTxt=o.distKm>0?f2(o.carbRate)+' '+rateUnit:'—';
  var rangeTxt=o.drawRateGPerKm>0?f1(o.range):'—';
- var h='';
- h+='<div class="v65-h">'+t.titleA+'</div>';
- h+='<div class="v65-note">'+(o.mode==='pre'?t.legendPre:t.legendPost)+'</div>';
- h+='<div class="v65-note dim">'+t.ratioNote+'</div>';
- if(o.backfill)h+='<div class="v65-note">'+t.backfill+'</div>';
- h+=bar([{g:o.fatG,color:C.fat,fg:'#111'},{g:o.carbG,color:C.carb,fg:'#fff'}]);
- h+=legend([
-  {color:C.fat,name:t.fatBurned,val:f1(o.fatG)+' g · '+f1(o.fatPct)+'% '+t.byWeight},
-  {color:C.carb,name:t.carbBurned,val:f1(o.carbG)+' g · '+f1(o.carbPct)+'% '+t.byWeight}]);
- h+='<div class="v65-note dim">'+(imp?t.rateNoteMi:t.rateNoteKm)+'</div>';
- h+='<div class="v65-row"><span class="v65-name">'+t.fatBurned+'</span>'
-   +'<span class="v65-num">'+f0(o.fCal)+' kcal</span>'
-   +'<span class="v65-num">'+f1(o.fatG)+' g</span>'
-   +'<span class="v65-num">'+fatRateTxt+'</span>'
-   +'<span class="v65-equiv">'+fill(t.oil,{n:f1(o.oilTbsp)})+'</span></div>';
- h+='<div class="v65-row"><span class="v65-name">'+t.carbBurned+'</span>'
-   +'<span class="v65-num">'+f0(o.cCal)+' kcal</span>'
-   +'<span class="v65-num">'+f1(o.carbG)+' g</span>'
-   +'<span class="v65-num">'+carbRateTxt+'</span>'
-   +'<span class="v65-equiv">'+fill(t.toast,{n:f1(o.toastSlices)})+'</span></div>';
- h+='<div class="v65-h">'+fill(t.dropTitle,{g:f0(o.totalDrop)})+'</div>';
- h+=bar([{g:o.bodyFatG,color:C.fat,fg:'#111'},{g:o.glycoWaterOrg,color:C.carb,fg:'#fff'},{g:o.sweatG,color:C.sweat,fg:'#fff'}]);
- h+=legend([
-  {color:C.fat,name:t.bodyFat,val:f0(o.bodyFatG)+' g'},
-  {color:C.carb,name:t.glycoWater,val:f0(o.glycoWaterOrg)+' g'},
-  {color:C.sweat,name:t.sweat,val:f0(o.sweatG)+' g'}]);
- h+='<div class="v65-note">'+fill(t.conclusion,{w:f0(o.waterLoss),f:f0(o.bodyFatG)})+'</div>';
- if(o.waterMl>0)h+='<div class="v65-note">'+fill(t.waterNote,{ml:f0(o.waterMl),g:f0(o.waterMl)})+'</div>';
- h+='<div class="v65-note dim">'+t.rehydrate+'</div>';
- h+='<div class="v65-h">'+t.titleB+'</div>';
- h+='<div class="v65-note">'+fill(t.capacity,{g:f0(o.capacity)})+'</div>';
- h+=bar([{g:o.eatenBack,color:C.green,fg:'#04150a'},{g:o.netTaken,color:C.carb,fg:'#fff'},{g:o.left,color:C.gray,fg:'#fff'}]);
- h+=legend([
-  {color:C.green,name:t.eatenBack,val:f0(o.eatenBack)+' g'},
-  {color:C.carb,name:t.taken,val:f0(o.netTaken)+' g'},
-  {color:C.gray,name:t.left,val:f0(o.left)+' g'}]);
- h+='<div class="v65-note dim">'+fill(t.battery,{g:f0(o.floor)})+' '+t.fullStore+'</div>';
- if(o.undigested>0.5)h+='<div class="v65-note">'+fill(t.absorbing,{g:f0(o.undigested)})+'</div>';
- if(o.intakeCarbsG>o.eatenBack+0.5)h+='<div class="v65-note">'+fill(t.intakeNote,{a:f0(o.intakeCarbsG),b:f0(o.eatenBack)})+'</div>';
- h+='<div class="v65-note">'+fill(o.mode==='pre'?t.rangePre:t.rangePost,{d:rangeTxt,u:du})+'</div>';
- h+='<div class="v65-capsule half">'+fill(t.capHalf,{g:f0(o.eatHalfG),n:f1(o.eatHalfToast)})+'</div>';
- h+='<div class="v65-capsule all">'+fill(t.capAll,{g:f0(o.eatAllG),n:f1(o.eatAllToast)})+'</div>';
- h+='<div class="v65-note dim">'+t.capNote+'</div>';
- h+='<div class="v65-note dim">'+t.disclaimer+'</div>';
- h+='<button type="button" class="v65-collapse">'+t.hide+'</button>';
- return h;
+ /* v73: distance 2dp like the top bar (0.03 km, not 0.0); live/post
+    elapsed as clock (0:08) so early seconds are not "0 分鐘". */
+ var distTxt=(imp?o.distKm/MI:o.distKm).toFixed(2)+' '+du;
+ var mins=Math.round(o.minutes);
+ var timeTxt;
+ if(o.mode==='pre'){
+  timeTxt=o.lang==='en'?(mins>=60?Math.floor(mins/60)+'h '+(mins%60)+'m':mins+' min')
+   :(mins>=60?Math.floor(mins/60)+' 小時 '+(mins%60)+' 分':mins+' 分鐘');
+ }else{
+  var secTot=Math.max(0,Math.round(o.minutes*60));
+  var hh=Math.floor(secTot/3600),mm=Math.floor(secTot%3600/60),ss=secTot%60;
+  timeTxt=(hh>0?hh+':'+String(mm).padStart(2,'0'):mm)+':'+String(ss).padStart(2,'0');
+ }
+ var heroLabel=o.mode==='pre'?t.heroPre:(o.mode==='live'?t.heroLive:t.heroPost);
+ /* v69 main bar: SAME heat split, colors and order as the entry strip
+    (fat kcal left yellow, carb kcal right blue) so opening it feels
+    like that strip growing; grams live inside the segments. */
+ /* v71: normalize segment widths to heat-share percent (raw kcal as
+    flex-grow left gray remainder when fCal+cCal<1 at run start and
+    crushed the blue segment). Inner grams only when the segment is
+    wide enough to hold them; the label row below always carries the
+    full grams+kcal, so no progress point can clip text. */
+ var heatTot=Math.max(0,o.fCal)+Math.max(0,o.cCal);
+ var fatShare=heatTot>0?Math.max(0,o.fCal)/heatTot:0.5,carbShare=1-fatShare;
+ var fatTxt=fmtGram(o.fatG),carbTxt=fmtGram(o.carbG); /* v73 never 0.0g for non-zero */
+ var fatInner=(fatShare>=0.32&&fatTxt.length<=7)?'<span>'+fatTxt+'</span>':'';
+ var carbInner=(carbShare>=0.32&&carbTxt.length<=7)?'<span>'+carbTxt+'</span>':'';
+ if(!fatInner||!carbInner)hit('v71-mainbar-label-only');
+ /* v72: heading above main bar like the two thin bars; grams appear
+    exactly once (inside the segment when it fits, else in the label
+    below); labels otherwise carry name+kcal only. Right side shows
+    fat heat share, not a repeated total. */
+ /* v73: kcal parts allocated to the hero total; early (<10 kcal)
+    one decimal everywhere so 1 = 0 + 0 can never happen. */
+ var kcalScale=heatTot<10?10:1;
+ var kcalAlloc=allocParts([o.fCal,o.cCal],kcalScale);
+ var heroTxt=fmtAlloc(kcalAlloc.total,kcalScale);
+ var shareTxt=heatTot<20?f1(fatShare*100):f0(fatShare*100);
+ var burnHead='<div class="v69-h v72-burnh"><span>'+t.burnTitle+'</span>'
+  +(heatTot>0?'<span class="v70-sum">'+fill(t.fatShare,{p:shareTxt})+'</span>':'')
+  +'</div>';
+ var main=burnHead+'<div class="v69-mainbar" id="v69MainBar" role="img" aria-label="'+t.burnTitle+'">'
+  +'<div class="v69-seg" data-share="'+fatShare.toFixed(3)+'" style="flex:0 0 '+(fatShare*100).toFixed(2)+'%;background:'+C.fat+';color:#111">'+fatInner+'</div>'
+  +'<div class="v69-seg" data-share="'+carbShare.toFixed(3)+'" style="flex:0 0 '+(carbShare*100).toFixed(2)+'%;background:'+C.carb+';color:#fff">'+carbInner+'</div></div>'
+  +'<div class="v69-lbl"><span style="color:'+C.fat+'">'+t.fatBurned+(fatInner?'':' '+fatTxt)+' \u00b7 '+fmtAlloc(kcalAlloc.parts[0],kcalScale)+' kcal</span>'
+  +'<span style="color:'+C.carb+'">'+t.carbBurned+(carbInner?'':' '+carbTxt)+' \u00b7 '+fmtAlloc(kcalAlloc.parts[1],kcalScale)+' kcal</span></div>';
+ window.__runproV73Display={mode:o.mode,hero:null,kcalParts:null,distTxt:distTxt,timeTxt:timeTxt};
+ var storeSegTot=o.eatenBack+o.netTaken+o.originalLeft; /* v74 identity = capacity */
+ var storeScale=storeSegTot<20?10:1;
+ /* v73 early: used 0.2 + left 349.8 = 共 350.0 (not <1 + 350 > 350).
+    Detect fractional remainder: if any part is fractional at integer
+    scale, show the whole store bar at 0.1g. */
+ var storeFrac=[o.eatenBack,o.netTaken,o.originalLeft].some(function(v){return v>0.0005&&v<1;});
+ if(storeFrac)storeScale=10;
+ var storeAlloc=allocParts([o.eatenBack,o.netTaken,o.originalLeft],storeScale);
+ var leftDisp=storeAlloc.parts[0]+storeAlloc.parts[2]; /* refilled + original = current left */
+ var storeSum=(o.mode==='live'&&o.distKm>=2&&o.range<=60)
+  ?fill(t.storeLine,{g:fmtAlloc(leftDisp,storeScale),d:rangeTxt,u:du})
+  :fill(t.storeHead,{l:fmtAlloc(leftDisp,storeScale),g:fmtAlloc(storeAlloc.total,storeScale)});
+ var store='<div class="v69-h"><span>'+t.titleB+'</span><span class="v70-sum">'+storeSum+'</span></div>'
+  +thinBar([{key:'eaten',name:t.segEaten,g:o.eatenBack,color:C.green,_forceScale:storeScale,_forceShow:true},
+            {key:'used',name:t.segUsed,g:o.netTaken,color:C.carb,_forceShow:true},
+            {key:'left',name:t.segLeft,g:o.originalLeft,color:C.gray,fg:'#A8A8AD',_forceShow:true}]);
+ var weightScale=o.totalDrop<20?10:1;
+ var weightAlloc=allocParts([o.bodyFatG,o.glycoWaterOrg,o.sweatG],weightScale);
+ var weight='<div class="v69-h"><span>'+t.weightTitle+'</span><span class="v70-sum">'
+  +fill(t.weightTotal,{g:fmtAlloc(weightAlloc.total,weightScale)})+'</span></div>'
+  +thinBar([{key:'bodyfat',name:t.segBodyFat,g:o.bodyFatG,color:C.fat,_forceShow:true},
+            {key:'carbwater',name:t.segCarbWater,g:o.glycoWaterOrg,color:C.carb,_forceShow:true},
+            {key:'sweat',name:t.segSweat,g:o.sweatG,color:C.sweat,fg:'#8FC3D9',_forceShow:true}]);
+ window.__runproV73Display={mode:o.mode,hero:heroTxt,kcalScale:kcalScale,
+  kcalParts:kcalAlloc.parts,fatTxt:fatTxt,carbTxt:carbTxt,shareTxt:shareTxt,
+  distTxt:distTxt,timeTxt:timeTxt,storeScale:storeScale,storeParts:storeAlloc.parts,
+  storeTotal:storeAlloc.total,weightScale:weightScale,weightParts:weightAlloc.parts,
+  weightTotal:weightAlloc.total,eatAllG:o.eatAllG,leftDisp:leftDisp,intakeCarbsG:o.intakeCarbsG,absorbed:o.absorbed,excessIntake:o.excessIntake,originalLeft:o.originalLeft};
+ window.__runproV74Display=window.__runproV73Display;hit('v74-store-identity');
+ /* v73: no 0-0g advice */
+ var eat='';
+ if(o.mode!=='live'&&o.eatCovered){
+  eat='<div class="v69-eat">'+fill(t.eatCovered,{g:f0(o.intakeCarbsG)})+'</div>';hit('v74-eat-covered');
+ }else if(o.mode!=='live'&&o.eatAllG>=1){
+  eat='<div class="v69-eat">'+fill(t.eatRange,{
+   a:o.eatAllG<10?f1(o.eatHalfG):f0(o.eatHalfG),
+   b:o.eatAllG<10?f1(o.eatAllG):f0(o.eatAllG),
+   deduct:o.intakeCarbsG>=1?fill(t.eatDeduct,{g:f0(o.intakeCarbsG)}):''})+'</div>';
+ }
+ return '<div class="v68-hero" role="img" aria-label="'+heroLabel+' \u2248'+heroTxt+' kcal. '+t.estimateAria+'"><div class="v68-hero-label">'+heroLabel+'</div>'
+  +'<div class="v68-hero-num"><span class="v68-hero-approx" aria-hidden="true">\u2248</span><span class="v68-hero-kcal">'+heroTxt+'</span>'
+  +'<span class="v68-hero-unit">kcal</span></div>'
+  +'<div class="v65-note dim">'+distTxt+' · '+timeTxt
+  +(o.backfill?' · '+t.backfill:'')+'</div></div>'
+  +main
+  +store+weight+eat
+  +'<div class="v68-tapclose">'+t.tapClose+'</div>';
 }
 
 /* ---------- profile / inputs ---------- */
@@ -17378,7 +17668,12 @@ function buildPreInput(){
  snap.forEach(function(m){var hr=num(m&&m.hr);if(hr>0){hrSum+=hr;hrN++;}});
  var planned=[];
  try{var plans=AppState.state.fuelingPlans||{};
-  Object.keys(plans).forEach(function(k){(plans[k]||[]).forEach(function(f){if(f&&!f.skipped)planned.push(f);});});
+  /* v73: only plans inside this course length, not executed/skipped/aborted
+     (tactical board shows minutes < snapshot length only) */
+  Object.keys(plans).forEach(function(k){var min=Number(k);
+   if(!Number.isFinite(min)||min<0||min>=snap.length)return;
+   (plans[k]||[]).forEach(function(f){
+    if(f&&!f.skipped&&!f.executed&&!f.aborted)planned.push(f);});});
  }catch(e){}
  var intake=intakeFromLog(planned);
  return{mode:'pre',basis:'pre',fCal:sim.fCal,cCal:sim.cCal,distKm:sim.dist,
@@ -17406,6 +17701,20 @@ function buildPostInput(){
   glycogen:gly,unit:lu.unit,lang:lu.lang,backfill:!!post.backfill};
 }
 
+function buildLiveInput(){
+ var p=cleanProfile(),lu=langUnit();
+ var acc=(typeof RunAcc!=='undefined')?RunAcc:{};
+ var sec=Math.max(0,num(acc.sec));
+ var intake=intakeFromLog((typeof AppState!=='undefined'&&AppState.state.fuelLog)||[]);
+ var cap=num(acc.maxGlycogen)>0?num(acc.maxGlycogen):Math.max(350,p.smm*15+100);
+ var minutes=sec>0?sec/60:Math.max(0,num(typeof AppState!=='undefined'&&AppState.state.accumMs))/60000;
+ return{mode:'live',basis:'live',fCal:num(acc.fCal),cCal:num(acc.cCal),
+  distKm:num(acc.dKm),minutes:minutes,
+  avgHr:sec>0?num(acc.sumHr)/sec:0,maxHr:num(acc.mxH)>0?num(acc.mxH):p.mHR,
+  weightKg:p.wKG,smm:p.smm,intakeCarbsG:intake.carbs,waterMl:intake.water,
+  glycogen:{capacity:cap,left:num(acc.currentGlycogen),undigested:num(acc.undigestedCarbs)},
+  unit:lu.unit,lang:lu.lang,backfill:false};
+}
 /* ---------- hist snapshot helper (called from histObj) ---------- */
 window.__runproV65SnapshotForHist=function(avH){
  try{
@@ -17425,40 +17734,20 @@ window.__runproV65SnapshotForHist=function(avH){
  }catch(e){return null;}
 };
 
-/* ---------- DOM entry / panel ---------- */
-var CHEV='<svg class="v65-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-var panels={};
-function makeWrap(kind){
- var wrap=document.createElement('div');
- wrap.className='v65-wrap';wrap.id=kind==='pre'?'v65PreWrap':'v65PostWrap';
- var panelId=kind==='pre'?'v65PrePanel':'v65PostPanel';
- wrap.innerHTML='<button type="button" class="v65-toggle" aria-expanded="false" aria-controls="'+panelId+'"><span class="v65-toggle-text"></span>'+CHEV+'</button>'
-  +'<div class="v65-panel" id="'+panelId+'" hidden></div>';
- var st={kind:kind,wrap:wrap,toggle:wrap.querySelector('.v65-toggle'),
-  panel:wrap.querySelector('.v65-panel'),open:false,sig:'',down:null,suppress:null};
- wrap.addEventListener('pointerdown',function(e){st.down={x:e.clientX,y:e.clientY,t:Date.now()};});
- wrap.addEventListener('pointerup',function(e){
-  if(st.down&&Math.hypot(e.clientX-st.down.x,e.clientY-st.down.y)>10)
-   st.suppress={until:Date.now()+350,x:e.clientX,y:e.clientY};
- });
- wrap.addEventListener('click',function(e){
-  if(st.suppress&&Date.now()<st.suppress.until
-     &&Math.hypot(e.clientX-st.suppress.x,e.clientY-st.suppress.y)<=30)return;
-  if(st.down&&e.detail!==0&&Math.hypot(e.clientX-st.down.x,e.clientY-st.down.y)>10)return;
-  if(e.target.closest&&e.target.closest('.v65-collapse')){setOpen(st,false);return;}
-  if(e.target.closest&&e.target.closest('.v65-toggle'))setOpen(st,!st.open);
- });
- panels[kind]=st;
- syncLabel(st);
- return st;
-}
-function syncLabel(st){
- var lu=langUnit(),t=T[lu.lang];
- var txt=st.toggle.querySelector('.v65-toggle-text');
- var want=st.open?t.hide:t.open;
- if(txt&&txt.textContent!==want)txt.textContent=want;
- st.lang=lu.lang;st.unit=lu.unit;
-}
+/* ---------- v68 full-screen energy overlay ----------
+   Tap a kcal row (pre/live/post) or short-tap the top energy % to open;
+   tap anywhere to close (no X, no close button). pre/live z=450 so
+   header/footer (z500) stay visible+tappable and fuel modal (9000+),
+   toast (20000+) and long-press menu (20001) cover it; post z=9500
+   covers the summary. Fuel/toast/menu popping up never closes it. */
+var panelLog=[];
+function plog(action,mode,source,reason){
+ panelLog.push({at:Date.now(),action:action,mode:mode||null,
+  source:source||'',reason:reason||''});
+ if(panelLog.length>80)panelLog.splice(0,panelLog.length-80);}
+var ovEl=null,ovContent=null,ovMq=null,ovMqTxt=null;
+var ov={open:false,mode:null,openedAt:0,down:null,suppressUntil:0,sig:'',
+ timer:null,tabAtOpen:null,statusAtOpen:null};
 function inputSig(input){
  return JSON.stringify([Math.round(num(input.fCal)*10),Math.round(num(input.cCal)*10),
   Math.round(num(input.distKm)*1000),input.lang,input.unit,input.basis||'',
@@ -17467,38 +17756,210 @@ function inputSig(input){
   input.glycogen&&input.glycogen.left!==undefined&&input.glycogen.left!==null
    ?Math.round(num(input.glycogen.left)*10):null]);
 }
-function renderPanel(st){
+function runStatus(){try{return AppState.state.runStatus;}catch(e){return 'STOPPED';}}
+function activeTab(){try{return AppState.state.activeTab;}catch(e){return null;}}
+function inputFor(mode){
+ return mode==='pre'?buildPreInput():(mode==='live'?buildLiveInput():buildPostInput());}
+function ensureOverlay(){
+ if(ovEl&&document.body.contains(ovEl))return ovEl;
+ ovEl=document.createElement('div');ovEl.id='v68EnergyOverlay';
+ ovEl.setAttribute('role','dialog');ovEl.setAttribute('aria-modal','false');
+ ovEl.innerHTML='<div id="v68MqMirror" aria-live="polite"><span id="v68MqMirrorTxt"></span></div>'
+  +'<div id="v68EnergyContent"></div>';
+ document.body.appendChild(ovEl);
+ ovContent=ovEl.querySelector('#v68EnergyContent');
+ ovMq=ovEl.querySelector('#v68MqMirror');
+ ovMqTxt=ovEl.querySelector('#v68MqMirrorTxt');
+ ovEl.addEventListener('pointerdown',function(e){
+  ov.down={x:e.clientX,y:e.clientY,t:Date.now()};});
+ ovEl.addEventListener('pointerup',function(e){
+  if(ov.down&&Math.hypot(e.clientX-ov.down.x,e.clientY-ov.down.y)>10)
+   ov.suppressUntil=Date.now()+400; /* scroll drag: do not close */});
+ ovEl.addEventListener('click',function(e){
+  if(Date.now()-ov.openedAt<350)return; /* opening-tap guard */
+  if(Date.now()<ov.suppressUntil)return;
+  if(ov.down&&e.detail!==0&&
+     Math.hypot(e.clientX-ov.down.x,e.clientY-ov.down.y)>10)return;
+  closeOverlay('tap');});
+ armMarqueeMirror();
+ return ovEl;
+}
+function renderOverlay(force){
+ if(!ov.open)return;
  try{
-  var input=st.kind==='pre'?buildPreInput():buildPostInput();
+  var input=inputFor(ov.mode);
+  var sig=inputSig(input)+'|'+Math.round(num(input.fCal)*10)+'|'+Math.round(num(input.cCal)*10)
+   +'|'+Math.round(num(input.minutes)*60);
+  if(!force&&sig===ov.sig)return;
+  ov.sig=sig;
   var out=calc(input);
-  st.panel.innerHTML=renderHTML(out);
-  st.sig=inputSig(input);
-  hit(st.kind+'-rendered');
+  var st=ovEl.scrollTop;
+  ovContent.innerHTML=renderHTML(out);
+  if(morphDone){var mb=document.getElementById('v69MainBar');if(mb)mb.dataset.morph='1';}
+  ovEl.scrollTop=st;
+  hit(ov.mode+'-rendered');
   if(out.backfill)hit('backfill-shown');
- }catch(e){
-  st.panel.innerHTML='<div class="v65-note">—</div>';hit('render-error');
+ }catch(e){ovContent.innerHTML='<div class="v65-note">—</div>';hit('render-error');}
+}
+var morphFrom=null,morphDone=false;
+function entryBarRect(mode){
+ var id=mode==='pre'?'sEstFatBar':(mode==='live'?'rActFatBar':'sumFatBar');
+ var el=document.getElementById(id);
+ var wrap=el?el.parentElement:document.querySelector('.bat-wrap');
+ if(!wrap)return null;
+ var r=wrap.getBoundingClientRect();
+ return (r.width>0&&r.height>0)?{left:r.left,top:r.top,width:r.width,height:r.height}:null;
+}
+function runMorph(){
+ if(morphDone||!morphFrom)return;
+ morphDone=true;
+ var bar=document.getElementById('v69MainBar');
+ if(!bar||!bar.animate)return;
+ if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ var r=bar.getBoundingClientRect();
+ if(r.width<=0||r.height<=0)return;
+ var dx=morphFrom.left-r.left,dy=morphFrom.top-r.top;
+ var sx=Math.max(.05,morphFrom.width/r.width),sy=Math.max(.05,morphFrom.height/r.height);
+ bar.dataset.morph='1';
+ bar.animate([{transform:'translate('+dx+'px,'+dy+'px) scale('+sx+','+sy+')',borderRadius:'6px'},
+  {transform:'none',borderRadius:'14px'}],{duration:380,easing:'cubic-bezier(.22,1,.36,1)'});
+ ovContent.classList.remove('v69-fade');void ovContent.offsetWidth;
+ ovContent.classList.add('v69-fade');
+ hit('morph');
+}
+function openOverlay(mode,source){
+ if(mode!=='post'&&runStatus()==='PRE_FLIGHT')return; /* v68 no flicker-open during intro */
+ ensureOverlay();
+ ov.mode=mode;ov.open=true;ov.openedAt=Date.now();ov.sig='';
+ ov.tabAtOpen=activeTab();ov.statusAtOpen=runStatus();
+ ovEl.dataset.mode=mode;
+ ovEl.style.zIndex=mode==='post'?'9500':'450';
+ var hd=document.getElementById('header'),ft=document.getElementById('footer');
+ var padTop=12,padBottom=28,mqTop=12;
+ if(mode!=='post'){
+  if(hd)padTop=Math.round(hd.getBoundingClientRect().bottom)+8;
+  if(ft)padBottom=Math.round(window.innerHeight-ft.getBoundingClientRect().top)+16;
+  mqTop=padTop;
  }
+ ovEl.style.setProperty('--v68-pad-top',padTop+'px');
+ ovEl.style.setProperty('--v68-pad-bottom',padBottom+'px');
+ ovEl.style.setProperty('--v68-mq-top',mqTop+'px');
+ morphFrom=entryBarRect(mode);morphDone=false;
+ ovEl.classList.add('show');ovEl.scrollTop=0;
+ renderOverlay(true);runMorph();
+ syncMarqueeMirror();
+ if(ov.timer)clearInterval(ov.timer);
+ ov.timer=setInterval(ovTick,500); /* live numbers keep changing */
+ plog('open',mode,source,'');hit(mode+'-opened');
 }
-function setOpen(st,open){
- st.open=!!open;
- st.toggle.setAttribute('aria-expanded',st.open?'true':'false');
- if(st.open){renderPanel(st);st.panel.hidden=false;hit(st.kind+'-opened');}
- else st.panel.hidden=true;
- syncLabel(st);
+function closeOverlay(reason){
+ if(!ov.open)return;
+ ov.open=false;
+ if(ovEl)ovEl.classList.remove('show');
+ if(ov.timer){clearInterval(ov.timer);ov.timer=null;}
+ plog('close',ov.mode,'',reason||'');hit('overlay-closed');
 }
-function ensurePanels(){
+function ovTick(){
+ if(!ov.open)return;
+ var st=runStatus();
+ if(st==='PRE_FLIGHT'){closeOverlay('preflight');return;}
+ if(ov.mode==='live'&&st==='STOPPED'){closeOverlay('ended');return;}
+ if(ov.mode==='pre'&&(st==='RUNNING'||st==='PAUSED')){closeOverlay('started');return;}
+ if(activeTab()!==ov.tabAtOpen){closeOverlay('tab');return;}
+ var sum=document.getElementById('summaryModal');
+ if(sum&&sum.classList.contains('show')&&ov.mode!=='post'){closeOverlay('summary');return;}
+ if(ov.mode==='post'&&sum&&!sum.classList.contains('show')){closeOverlay('summary-closed');return;}
+ if(ov.mode!=='post'){var hd=document.getElementById('header'),ft=document.getElementById('footer');
+  if(hd){var pt=Math.round(hd.getBoundingClientRect().bottom)+8;
+   ovEl.style.setProperty('--v68-pad-top',pt+'px');
+   ovEl.style.setProperty('--v68-mq-top',pt+'px');}
+  if(ft)ovEl.style.setProperty('--v68-pad-bottom',
+   Math.round(window.innerHeight-ft.getBoundingClientRect().top)+16+'px');}
+ renderOverlay(false);
+}
+document.addEventListener('keydown',function(e){
+ if(ov.open&&e.key==='Escape')closeOverlay('esc');},true);
+/* marquee mirror: original #cadMarquee is trapped under the overlay by
+   .massive-time-container's stacking context, so mirror it inside */
+var mqObserved=false;
+function syncMarqueeMirror(){
+ if(!ovMq)return;
+ var mq=document.getElementById('cadMarquee'),txt=document.getElementById('cadMarqueeTxt');
+ if(!mq||!txt)return;
+ var show=mq.classList.contains('show');
+ if(ovMqTxt.textContent!==txt.textContent)ovMqTxt.textContent=txt.textContent;
+ if(show&&!ovMq.classList.contains('show')){
+  var dur=mq.style.getPropertyValue('--v15mq');
+  if(dur)ovMq.style.setProperty('--v68mq',dur);
+  ovMq.classList.remove('show');void ovMq.offsetWidth;ovMq.classList.add('show');
+ }else if(!show)ovMq.classList.remove('show');
+}
+function armMarqueeMirror(){
+ if(mqObserved)return;
+ var mq=document.getElementById('cadMarquee'),txt=document.getElementById('cadMarqueeTxt');
+ if(!mq||!txt)return;mqObserved=true;
+ try{new MutationObserver(syncMarqueeMirror).observe(mq,
+  {attributes:true,attributeFilter:['class','style']});
+  new MutationObserver(syncMarqueeMirror).observe(txt,
+   {childList:true,characterData:true,subtree:true});}catch(e){}
+}
+/* entries: kcal rows + top energy % */
+function wireEntry(el,mode,source){
+ if(!el||el.dataset.v68Wired)return;
+ el.dataset.v68Wired='1';el.classList.add('v68-entry');
+ el.setAttribute('role','button');el.setAttribute('tabindex','0');
+ var lu=langUnit();
+ el.setAttribute('aria-label',lu.lang==='en'?'Tap for energy breakdown':'點開看能量拆解');
+ el.addEventListener('click',function(e){
+  e.preventDefault();e.stopPropagation();openOverlay(mode,source);});
+ el.addEventListener('keydown',function(e){
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();openOverlay(mode,source);}});
+}
+function wireBat(){
+ var bat=document.querySelector('.bat-wrap');
+ if(!bat||bat.dataset.v68Wired)return;
+ bat.dataset.v68Wired='1';
+ bat.removeAttribute('data-action'); /* v68: short=energy, long=quick fuel */
+ var timer=null,longFired=false,down=null;
+ bat.addEventListener('pointerdown',function(e){
+  down={x:e.clientX,y:e.clientY};longFired=false;
+  timer=setTimeout(function(){longFired=true;timer=null;
+   if(navigator.vibrate)navigator.vibrate(40);
+   if(runStatus()!=='STOPPED'&&window.App&&App.openFuelingModal)
+    App.openFuelingModal(-1); /* quick fuel, as before but on long-press */
+   plog('bat-long-fuel',null,'bat','');
+  },500);});
+ bat.addEventListener('pointermove',function(e){
+  if(down&&timer&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>10){
+   clearTimeout(timer);timer=null;down=null;}});
+ bat.addEventListener('pointerup',function(e){
+  if(timer){clearTimeout(timer);timer=null;}
+  if(!longFired&&down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<=10){
+   var st=runStatus();
+   openOverlay((st==='RUNNING'||st==='PAUSED')?'live':'pre','bat-short');}
+  down=null;longFired=false;});
+ bat.addEventListener('pointercancel',function(){
+  if(timer){clearTimeout(timer);timer=null;}down=null;longFired=false;});
+ bat.addEventListener('click',function(e){
+  e.preventDefault();e.stopPropagation();},true);
+ bat.addEventListener('contextmenu',function(e){e.preventDefault();});
+}
+function ensureEntries(){
  try{
-  if(!document.getElementById('v65PreWrap')){
-   var mix=document.getElementById('sEstFuelMix');
-   if(mix&&mix.parentElement){var pre=makeWrap('pre');mix.insertAdjacentElement('afterend',pre.wrap);hit('pre-entry');}
-  }
-  if(!document.getElementById('v65PostWrap')){
-   var labels=document.querySelector('#sumStatsBlock .fc-labels');
-   if(labels){var post=makeWrap('post');labels.insertAdjacentElement('afterend',post.wrap);hit('post-entry');}
-  }
+  ensureOverlay();armMarqueeMirror();wireBat();
+  var pre=document.getElementById('lblEstKcalTitle');
+  if(pre)wireEntry(pre.parentElement,'pre','pre-kcal');
+  wireEntry(document.getElementById('sEstFuelMix'),'pre','pre-kcal');
+  var live=document.getElementById('lblActKcalTitle');
+  if(live)wireEntry(live.parentElement,'live','live-kcal');
+  var liveLabels=document.querySelector('#rActStatsBlock .fc-labels');
+  wireEntry(liveLabels,'live','live-kcal');
+  var post=document.getElementById('lblSumKcalTitle');
+  if(post)wireEntry(post.parentElement,'post','post-kcal');
+  var postLabels=document.querySelector('#sumStatsBlock .fc-labels');
+  wireEntry(postLabels,'post','post-kcal');
  }catch(e){}
 }
-
 /* ---------- post capture: last showSummaryModal wrapper ---------- */
 function capturePost(args){
  var ms=num(args[0]),dKm=num(args[2]),fCal=num(args[4]),cCal=num(args[5]);
@@ -17529,53 +17990,82 @@ function tryWrapSummary(){
   App.showSummaryModal=function(){
    capturePost(arguments);
    var r=orig.apply(null,arguments);
-   ensurePanels();
-   if(panels.post){setOpen(panels.post,false);syncLabel(panels.post);}
+   ensureEntries();
+   if(ov.open&&ov.mode!=='post')closeOverlay('summary'); /* v68 */
    return r;
   };
   App.__v65Wrapped=true;hit('summary-wrapped');
  }catch(e){}
 }
 
-/* ---------- refresh: expanded pre follows course; lang/unit re-render ---------- */
-function syncAll(){
- ensurePanels();tryWrapSummary();
- var lu=langUnit();
- ['pre','post'].forEach(function(kind){
-  var st=panels[kind];if(!st)return;
-  var changed=st.lang!==lu.lang||st.unit!==lu.unit;
-  syncLabel(st);
-  if(st.open&&changed)renderPanel(st);
- });
- var pre=panels.pre;
- if(pre&&pre.open){
-  var view=document.getElementById('setup-view');
-  if(view&&!view.classList.contains('active')&&view.offsetParent===null){setOpen(pre,false);return;}
-  if(inputSig(buildPreInput())!==pre.sig)renderPanel(pre);
- }
-}
-var syncTimer=null;
-function scheduleSync(){if(syncTimer)return;syncTimer=setTimeout(function(){syncTimer=null;syncAll();},250);}
-try{
- var mo=new MutationObserver(function(muts){
-  for(var i=0;i<muts.length;i++){
-   var n=muts[i].target;
-   var el=n&&n.nodeType===1?n:(n&&n.parentElement);
-   if(el&&el.closest&&el.closest('.v65-wrap'))continue;
-   scheduleSync();return;
-  }
- });
- ['sEstStatsBlock','sumStatsBlock'].forEach(function(id){
-  var el=document.getElementById(id);
-  if(el)mo.observe(el,{childList:true,characterData:true,subtree:true});
- });
-}catch(e){}
-ensurePanels();tryWrapSummary();
-setInterval(syncAll,1500);
+/* ---------- refresh: entries stay wired; overlay tick handles the rest ---------- */
+ensureEntries();tryWrapSummary();
+setInterval(function(){ensureEntries();tryWrapSummary();},1500);
 
-window.__runproV65={calc:calc,version:'v65',
- renderPre:function(){if(panels.pre)renderPanel(panels.pre);},
- renderPost:function(){if(panels.post)renderPanel(panels.post);}};
+window.__runproV65={calc:calc,version:'v73',
+ renderPre:function(){openOverlay('pre','api');},
+ renderPost:function(){openOverlay('post','api');}};
+window.__runproV68Energy={open:openOverlay,close:closeOverlay,
+ state:function(){return{open:ov.open,mode:ov.mode};}};
+window.__runproV68Debug=function(){
+ var beat=null;try{beat=window.__runproV68BeatDebug?__runproV68BeatDebug():null;}catch(e){}
+ return{layer:'v68',
+  panelLog:panelLog.slice(),
+  overlay:{open:ov.open,mode:ov.mode},
+  beatTimeline:beat?beat.beatTimeline:[],
+  beatStats:beat?beat.beatStats:null,
+  gen:beat?beat.gen:null,grid:beat?beat.grid:null,
+  fixHits:Object.assign({},fixHits)};};
+window.__runproV69Debug=function(){
+ return{layer:'v69',panelLog:panelLog.slice(),
+  overlay:{open:ov.open,mode:ov.mode},
+  morph:!!document.querySelector('#v69MainBar[data-morph="1"]'),
+  lastCalc:lastCalc?JSON.parse(JSON.stringify(lastCalc)):null,
+  fixHits:Object.assign({},fixHits)};};
+window.__runproV70Debug=function(){
+ var labs=[].slice.call(document.querySelectorAll('#v68EnergyOverlay .v70-seglab')).map(function(el){
+  return{seg:el.dataset.seg,color:el.dataset.color,text:el.textContent.replace(/\s+/g,' ').trim()};});
+ return{layer:'v70',panelLog:panelLog.slice(),
+  overlay:{open:ov.open,mode:ov.mode},segLabels:labs,
+  lastCalc:lastCalc?JSON.parse(JSON.stringify(lastCalc)):null,
+  fixHits:Object.assign({},fixHits)};};
+window.__runproV72Debug=function(){
+ var bar=document.getElementById('v69MainBar');
+ var segs=bar?[].slice.call(bar.children).map(function(el){
+  return{share:el.dataset.share||null,w:Math.round(el.getBoundingClientRect().width),
+   inner:el.textContent.trim(),sw:el.scrollWidth,cw:el.clientWidth};}):[];
+ var labs=[].slice.call(document.querySelectorAll('#v68EnergyOverlay .v70-seglab')).map(function(el){
+  return{seg:el.dataset.seg,color:el.dataset.color,text:el.textContent.replace(/\s+/g,' ').trim()};});
+ var head=document.querySelector('#v68EnergyOverlay .v72-burnh');
+ return{layer:'v72',panelLog:panelLog.slice(),
+  overlay:{open:ov.open,mode:ov.mode},mainBarSegs:segs,segLabels:labs,
+  burnHead:head?head.textContent.replace(/\s+/g,' ').trim():null,
+  takeLine:!!document.querySelector('#v68EnergyOverlay .v69-take'),
+  lastCalc:lastCalc?JSON.parse(JSON.stringify(lastCalc)):null,
+  fixHits:Object.assign({},fixHits)};};
+window.__runproV71Debug=function(){
+ var bar=document.getElementById('v69MainBar');
+ var segs=bar?[].slice.call(bar.children).map(function(el){
+  return{share:el.dataset.share||null,w:Math.round(el.getBoundingClientRect().width),
+   inner:el.textContent.trim(),sw:el.scrollWidth,cw:el.clientWidth};}):[];
+ var labs=[].slice.call(document.querySelectorAll('#v68EnergyOverlay .v70-seglab')).map(function(el){
+  return{seg:el.dataset.seg,color:el.dataset.color,text:el.textContent.replace(/\s+/g,' ').trim()};});
+ return{layer:'v71',panelLog:panelLog.slice(),
+  overlay:{open:ov.open,mode:ov.mode},mainBarSegs:segs,segLabels:labs,
+  lastCalc:lastCalc?JSON.parse(JSON.stringify(lastCalc)):null,
+  fixHits:Object.assign({},fixHits)};};
+window.__runproV74Debug=function(){
+ var labs=[].slice.call(document.querySelectorAll('#v68EnergyOverlay .v70-seglab')).map(function(el){
+  return{seg:el.dataset.seg,color:el.dataset.color,text:el.textContent.replace(/\s+/g,' ').trim()};});
+ var head=document.querySelector('#v68EnergyOverlay .v72-burnh');
+ return{layer:'v74',panelLog:panelLog.slice(),
+  overlay:{open:ov.open,mode:ov.mode},segLabels:labs,
+  burnHead:head?head.textContent.replace(/\s+/g,' ').trim():null,
+  takeLine:!!document.querySelector('#v68EnergyOverlay .v69-take'),
+  display:window.__runproV73Display||null,
+  lastCalc:lastCalc?JSON.parse(JSON.stringify(lastCalc)):null,
+  fixHits:Object.assign({},fixHits)};};
+window.__runproV73Debug=window.__runproV74Debug;
 window.__runproV65Calc=calc;
 window.__runproV65Debug=function(){
  return{layer:'v65',
