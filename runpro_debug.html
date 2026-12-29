@@ -1735,7 +1735,7 @@ input,select{min-width:0;max-width:100%}
 <button class="seg-btn" data-val="imperial" data-idx="1" id="btnUnitImp" data-i18n="opt_imp"></button>
 </div>
 <div class="tts-pref-field" style="grid-column:span 2;"><label data-i18n="rm_voice">人聲 Human Voices</label><select id="rmVoiceSelect"><option value="" data-i18n="opt_default">(預設)</option></select></div>
-<div class="tts-pref-field" style="grid-column:span 2;"><label data-i18n="rm_style">風格 Speaking Style</label><select id="rmStyleSelect"></select></div><div class="tts-pref-field tts-rate-field" style="grid-column:span 2;"><div class="tts-range-head"><label data-i18n="rm_rate">語速</label><output id="rmRateValue">1.08x</output></div><input type="range" id="rmRateSlider" min="0.50" max="2.00" step="0.01" value="1.08" aria-label="Speech rate"></div>
+<div class="tts-pref-field" style="grid-column:span 2;"><label data-i18n="rm_style">風格 Speaking Style</label><select id="rmStyleSelect"></select></div><div class="tts-pref-field tts-rate-field" style="grid-column:span 2;"><div class="tts-range-head"><label data-i18n="rm_rate">語速</label><output id="rmRateValue">1.00x</output></div><input type="range" id="rmRateSlider" min="0.50" max="2.00" step="0.01" value="1.00" aria-label="Speech rate"></div>
 </div>
 </div>
 </div>
@@ -2134,6 +2134,52 @@ const TTS_STYLES = {
     seriousWarning:{zh:'嚴肅警示',en:'Serious Warning',rate:.92,pitch:.84,volume:1},
     playfulTease:{zh:'俏皮逗趣',en:'Playful Teasing',rate:1.12,pitch:1.14,volume:.96},
     soothingWhisper:{zh:'安撫輕語',en:'Soothing Whisper',rate:.78,pitch:1.04,volume:.76}
+};
+/* v66: ONE voice-parameter truth for every category (intro/control/
+   preview/encourage/warning/emergency/fuel/suggestion/probe and the
+   settings preview). Rate clamp is exactly the slider range
+   0.50-2.00 -- displayed value is the spoken value, no hidden
+   narrowing. Pitch/volume come from the style (default = 1/1),
+   clamped only against corrupt data. v53/v61 fixed-1.0 removed:
+   its device evidence never isolated rate/pitch from the v52
+   audioSession write, so this reintroduces an unisolated variable
+   by Liu's ruling; all other truncation guards stay untouched. */
+const V66_RATE_MIN = .5, V66_RATE_MAX = 2;
+function resolveVoiceParams(styleId, rawRate) {
+    let id = (typeof styleId === 'string' && TTS_STYLES[styleId]) ? styleId : 'default';
+    let style = TTS_STYLES[id];
+    let r = Number(rawRate), clamped = false;
+    if (!Number.isFinite(r)) r = (style.rate == null ? 1 : style.rate);
+    else if (r < V66_RATE_MIN) { r = V66_RATE_MIN; clamped = true; }
+    else if (r > V66_RATE_MAX) { r = V66_RATE_MAX; clamped = true; }
+    let pitch = style.pitch == null ? 1 : Math.min(2, Math.max(.5, style.pitch));
+    let volume = style.volume == null ? 1 : Math.min(1, Math.max(0, style.volume));
+    return { styleId: id, rate: r, pitch, volume, rateClamped: clamped };
+}
+window.__runproV66Resolve = resolveVoiceParams;
+window.__runproV66PreviewLog = window.__runproV66PreviewLog || [];
+function v66PreviewLog(entry) {
+    try {
+        /* coalesce slider-drag schedule/cancel spam so the 80-entry
+           ring keeps the decision chain, not 50 drag steps */
+        let log = window.__runproV66PreviewLog, last = log[log.length - 1];
+        if (last && entry && (entry.action === 'schedule' || entry.action === 'cancel') &&
+            last.action === entry.action && last.reason === entry.reason &&
+            Date.now() - last.at < 1000) {
+            Object.assign(last, entry, { at: Date.now(),
+                coalesced: (last.coalesced || 1) + 1 });
+            return;
+        }
+        log.push(Object.assign({ at: Date.now() }, entry || {}));
+        if (window.__runproV66PreviewLog.length > 80)
+            window.__runproV66PreviewLog.splice(0, window.__runproV66PreviewLog.length - 80);
+    } catch (e) {}
+}
+window.__runproV66LogPreview = v66PreviewLog;
+window.__runproV66Debug = function () {
+    return { layer: 'v66',
+        previewGen: (typeof VoiceApp !== 'undefined' ? VoiceApp._previewGen : null),
+        previewLog: (window.__runproV66PreviewLog || []).slice() };
 };
 const TTSVoiceUtil = {
     all:[], ready:false,
@@ -3314,7 +3360,7 @@ class PhysioEngine {
             age: Math.max(15, m.age ?? 40), gender: m.gender ?? 'M',
             name:m.name??'Runner',unit:m.unit??'metric',
             weight:m.weight??m.wKG??null,height:m.height??m.hCm??null,inseam:m.inseam??m.insCm??null,smm:m.smm??null,bf:m.bf??null,ecw:m.ecw??null,customRHR:m.customRHR??null,customMHR:m.customMHR??null,customVO2:m.customVO2??null,
-            lang:m.lang??'zh',voiceOn:m.voiceOn??true,voiceZh:m.voiceZh??'',voiceEn:m.voiceEn??'',ttsStyle:m.ttsStyle??'default',ttsRate:Number.isFinite(Number(m.ttsRate))?Utils.clamp(Number(m.ttsRate),.5,2):1.08,
+            lang:m.lang??'zh',voiceOn:m.voiceOn??true,voiceZh:m.voiceZh??'',voiceEn:m.voiceEn??'',ttsStyle:m.ttsStyle??'default',ttsRate:(()=>{let r=Number(m.ttsRate);if(!Number.isFinite(r))return 1;r=Utils.clamp(r,.5,2);/* v66 legacy default 1.08 was never a user choice (v48) */if((!m.ttsStyle||m.ttsStyle==='default')&&r===1.08)return 1;return r;})(),
 
             gaitOn:true,gaitUiState:[1,2,3,4].includes(Number(m.gaitUiState))?Number(m.gaitUiState):(pBeatOn?4:(pStepOn?3:2)),stepOn:pStepOn,beatOn:pBeatOn,cadenceOffsetPct:[-.04,-.02,0,.02,.04].includes(Number(m.cadenceOffsetPct))?Number(m.cadenceOffsetPct):0,
             lastProg: m.lastProg ?? 0, lastCat: m.lastCat ?? 'FAT_BURN',
@@ -3721,6 +3767,7 @@ class VoicePlayer {
            replayed whole on return/resume (safety info). Memory only;
            owner is compared in memory and never exported. */
         this._v63PendingSafety = []; this._v63InterruptLog = [];
+        this._previewGen = 0; this._previewTimer = null; /* v66 preview generation token */
         this._v63FixHits = {}; this._v63SafetyTtlMs = 300000;
         this._diag = []; this._diagSaveT = null;
         try { let saved = JSON.parse(localStorage.getItem('runpro_v35_voice_diag') || '[]');
@@ -3911,7 +3958,7 @@ class VoicePlayer {
         }, 3500);
         probeTimer();
     }
-    _expectedMs(txt, lang, rate) { let cps = lang === 'zh' ? 3.6 : 13; return Math.round(String(txt).length / cps / Math.max(.5, rate || 1.08) * 1000); }
+    _expectedMs(txt, lang, rate) { let cps = lang === 'zh' ? 3.6 : 13; return Math.round(String(txt).length / cps / Math.max(.5, rate || 1) * 1000); }
     _logCancel(job, why, queued) {
         let entry = { reason: why || '', at: Date.now(),
             utteranceId: job ? job.id : null, category: job ? job.category : null,
@@ -4676,15 +4723,21 @@ class VoicePlayer {
                If any protected job is speaking/queued the preview is
                dropped with a recorded reason; otherwise it flushes
                only non-protected speech (legacy settings behaviour). */
-            let prot = j => j && (j.category === 'emergency' || j.category === 'control');
+            /* v66: preview never kills a queued warning/emergency/
+               :45 preview/control -- it is blocked instead, with the
+               reason recorded. Only an older preview is superseded;
+               queued coach-layer sentences survive too. */
+            let prot = j => j && (j.category === 'emergency' || j.category === 'control' ||
+                j.category === 'warning' || j.category === 'preview');
             let introActive = this._preflight && !this._preflight.settled && ['PREPARING','INTRO_SPEAKING','INTRO_COMPLETED','INTRO_FAILED','INTRO_TIMEOUT','COUNTDOWN'].includes(this._preflight.state); /* incl. freeze wait */
             if (introActive || prot(this._cur) || this.q.some(prot)) {
+                let blocker = prot(this._cur) ? this._cur : this.q.find(prot);
                 let why = introActive ? 'preview-blocked-by-intro'
-                    : (this._cur && this._cur.category === 'emergency') || this.q.some(j => j.category === 'emergency')
-                    ? 'preview-blocked-by-emergency' : 'preview-blocked-by-control';
+                    : 'preview-blocked-by-' + (blocker ? blocker.category : 'control');
+                v66PreviewLog({ action: 'blocked', gen: opts.previewGen != null ? opts.previewGen : null, reason: why });
                 return drop(why);
             }
-            this._dropQueuedWhere(j => !prot(j), 'preview-tts');
+            this._dropQueuedWhere(j => j.category === 'preview-tts', 'preview-tts-superseded');
             /* v59: speaking sentence finishes whole (incl. queued
                later parts, protected in _dropQueuedWhere); the
                preview queues behind it instead of cutting it */
@@ -4735,6 +4788,7 @@ class VoicePlayer {
                 cb: (idx === parts.length - 1) ? cb : null,
                 seq: diag.id, group, groupStarted: false, done: false, state: 'QUEUED',
                 attempt: 0, retry: 0, onstart: false, voiceOverride: opts.voiceOverride || null,
+                previewGen: opts.previewGen != null ? opts.previewGen : null, /* v66 */
                 sessionId: diag.sessionId, observer: opts.observer || null,
                 preflightIntro: !!opts.preflightIntro, introAttempt: opts.introAttempt || null,
                 noInternalRetry: !!opts.noInternalRetry && idx === 0, watchdogFloorMs: opts.watchdogFloorMs || 0 };
@@ -4752,15 +4806,57 @@ class VoicePlayer {
         return true;
     }
     preview(o) {
-        /* settings TTS preview (was direct speechSynthesis in
-           previewTtsPreference); voice lookup retry preserved. */
-        o = o || {}; let retry = o._retry || 0;
+        /* v66 settings preview: snapshot params (styleId/rate/
+           voiceName/lang) resolve through the same single truth as
+           run speech in _process -- no override bypass. Voice lookup
+           retry carries the generation token: a stale retry never
+           speaks late and never drops the newer preview. */
+        o = o || {}; let retry = o._retry || 0, gen = o.gen;
+        if (gen != null && gen !== this._previewGen) {
+            v66PreviewLog({ action: 'drop-stale', gen, via: 'retry' }); return false; }
         try { TTSVoiceUtil.refresh(); } catch(e) {}
         let voice = null;
         try { voice = TTSVoiceUtil.find(o.voiceName, o.lang); } catch(e) {}
-        if (o.voiceName && !voice && retry < 4) { setTimeout(() => this.preview(Object.assign({}, o, { _retry: retry + 1 })), 150); return false; }
+        if (o.voiceName && !voice && retry < 4) {
+            setTimeout(() => this.preview(Object.assign({}, o, { _retry: retry + 1 })), 150);
+            return false; }
+        v66PreviewLog({ action: 'submit', gen: gen != null ? gen : null,
+            styleId: o.styleId || 'default', rate: o.rate, lang: o.lang,
+            voiceFound: !!voice, retry });
         return this.speakText(o.text, 2, o.lang === 'zh' ? 'zh-TW' : 'en-US', null,
-            { category: 'preview-tts', voiceOverride: { voice, rate: o.rate, pitch: o.pitch, volume: o.volume } });
+            { category: 'preview-tts', previewGen: gen != null ? gen : null,
+              voiceOverride: { voiceName: o.voiceName || '',
+                  styleId: o.styleId || 'default', rate: o.rate } });
+    }
+    cancelPreview(reason) {
+        /* v66: cancel ONLY the preview -- pending timer, voice-lookup
+           retry (generation bump), queued and speaking preview-tts.
+           Warning/emergency/control/coach sentences are untouched. */
+        this._previewGen++;
+        clearTimeout(this._previewTimer); this._previewTimer = null;
+        v66PreviewLog({ action: 'cancel', gen: this._previewGen, reason: reason || '' });
+        this._dropQueuedWhere(j => j.category === 'preview-tts',
+            'preview-cancelled', { allowStartedGroup: true });
+        if (this._cur && this._cur.category === 'preview-tts')
+            this._cancelCurOnly(this._cur, 'CANCELLED', 'preview-cancelled');
+    }
+    schedulePreview(delay, snap, reason) {
+        /* v66: every adjustment supersedes the previous preview;
+           only the latest snapshot can fire. */
+        this.cancelPreview(reason || 'adjust');
+        let gen = this._previewGen;
+        v66PreviewLog({ action: 'schedule', gen, delay,
+            styleId: snap.styleId, rate: snap.rate, lang: snap.lang,
+            reason: reason || 'adjust' });
+        this._previewTimer = setTimeout(() => {
+            this._previewTimer = null;
+            if (gen !== this._previewGen) {
+                v66PreviewLog({ action: 'drop-stale', gen, via: 'timer' }); return; }
+            v66PreviewLog({ action: 'fire', gen, styleId: snap.styleId,
+                rate: snap.rate, lang: snap.lang });
+            this.preview(Object.assign({}, snap, { gen }));
+        }, delay);
+        return gen;
     }
     _sortQ() { this.q.sort((a, b) => ((a.groupStarted ? -1 : a.rank) - (b.groupStarted ? -1 : b.rank)) || (a.seq - b.seq)); }
     _recordStart(job, attempt, source, charIndex) {
@@ -4814,7 +4910,8 @@ class VoicePlayer {
         let skippedStale = false;
         while (this.q.length) {
             let j = this.q[0], reason = null;
-            if (!j.groupStarted && j.category === 'encourage' && j.startByWall && Date.now() > j.startByWall) reason = 'start-by-missed';
+            if (j.category === 'preview-tts' && j.previewGen != null && j.previewGen !== this._previewGen) reason = 'preview-superseded'; /* v66 */
+            else if (!j.groupStarted && j.category === 'encourage' && j.startByWall && Date.now() > j.startByWall) reason = 'start-by-missed';
             else if (!j.groupStarted && Date.now() - j.ts > (j.expiryMs || 15000)) reason = 'expired'; /* v59: started sentence finishes */
             else if (AppState.state.runStatus !== 'RUNNING' && j.category !== 'control' && j.category !== 'probe' && j.category !== 'preview-tts') reason = 'not-running';
             else if (document.visibilityState === 'hidden' && j.category !== 'preview-tts' && j.category !== 'emergency') reason = 'hidden'; /* v61 */
@@ -4841,20 +4938,18 @@ class VoicePlayer {
         try {
             let activeLang = String(job.lang || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
             let profile = AppState.state.profiles[AppState.state.activeP] || {};
-            let style = TTS_STYLES[profile.ttsStyle || 'default'] || TTS_STYLES.default, customRate = Number(profile.ttsRate);
-            let rate = Number.isFinite(customRate) ? Utils.clamp(customRate, .5, 2) : (style.rate == null ? 1.0 : style.rate);
-            /* v48: legacy stored default 1.08 with default style -> 1.0 */
-            if ((profile.ttsStyle || 'default') === 'default' && rate === 1.08 && !(job.voiceOverride && Number.isFinite(job.voiceOverride.rate))) rate = 1.0;
-            if (job.voiceOverride && Number.isFinite(job.voiceOverride.rate)) rate = job.voiceOverride.rate;
-            /* v53: run-time speech rate fixed 1.0 -- align with the
-               v51 device success (rate 1.0, :10 completed); v52
-               encourage at style rate 1.18 faded at char 4 twice.
-               Intro/control and the style preview keep user rate. */
-            let rateSource = job.voiceOverride ? 'override' : 'profile';
-            if (!job.voiceOverride && ['encourage','preview','warning','emergency','suggestion','fuel','control','probe'].includes(job.category)) {
-                rate = 1.0; rateSource = 'fixed-1.0-v53';
-            }
+            /* v66: user style/rate is the single truth for EVERY
+               category. Preview jobs carry an adjustment-time
+               snapshot; run jobs read the profile (applyCur mirrors
+               the loaded run-audio group into it). Same resolver. */
+            let ov = job.voiceOverride;
+            let params = ov ? resolveVoiceParams(ov.styleId, ov.rate)
+                            : resolveVoiceParams(profile.ttsStyle, profile.ttsRate);
+            let rate = params.rate;
+            let rateSource = ov ? 'preview-snapshot' : 'profile';
             job._rateSource = rateSource;
+            job._voiceParams = params;
+            job._styleSource = ov ? 'preview-draft' : 'profile';
             job.expectedMs = this._expectedMs(job.txt, activeLang, rate);
             /* v53: cap beat-yield hold at this segment's expected
                duration + 2s; cadence sound can never be held
@@ -4920,24 +5015,32 @@ class VoicePlayer {
                 let attempt = job.attempt;
                 let msg = new SpeechSynthesisUtterance(job.txt);
                 msg.lang = activeLang === 'zh' ? 'zh-TW' : 'en-US';
-                let selected = (job.voiceOverride && job.voiceOverride.voice) || null;
-                if (!selected && !(job.voiceOverride && 'voice' in job.voiceOverride)) {
-                    let remembered = activeLang === 'zh' ? profile.voiceZh : profile.voiceEn;
-                    selected = TTSVoiceUtil.find(remembered, activeLang);
-                    if (!selected) { let voices = this.synth.getVoices(); selected = voices.find(x => (activeLang === 'zh' ? TTSVoiceUtil.isZh(x) : TTSVoiceUtil.isEn(x)) && (x.name.includes('Siri') || x.name.includes('Google'))) || null; }
-                    /* v48: always name a voice object when one exists;
-                       '(system default)' in every silent-run diag */
-                    if (!selected) { try { let cands = TTSVoiceUtil.list(activeLang);
-                        let wantLang = activeLang === 'zh' ? 'zh-tw' : 'en-us';
-                        selected = cands.find(x => (x.lang || '').toLowerCase().replace(/_/g,'-') === wantLang && x.localService)
-                            || cands.find(x => x.localService) || cands[0] || null; } catch(e) {} }
-                }
-                if (selected) { try { msg.voice = selected; } catch(e) { selected = null; } } /* v48 */
-                msg.rate = rate;
-                if (job.voiceOverride && job.voiceOverride.pitch != null) { msg.pitch = job.voiceOverride.pitch; msg.volume = job.voiceOverride.volume; }
-                else if (job._rateSource === 'fixed-1.0-v53') { msg.pitch = 1; msg.volume = 1; } /* v53 align v51 */
-                else if (style.rate != null) { msg.pitch = style.pitch; msg.volume = style.volume; }
-                if (job.diag) { job.diag.voiceName = selected ? selected.name : '(system default)'; job.diag.lang = msg.lang; job.diag.rate = rate; job.diag.rateSource = job._rateSource || null; job.diag.speakSource = job.category + (job.preflightIntro ? ':intro' : '') + ':attempt' + attempt;
+                /* v66: preview and run share the identical voice
+                   chain -- named, then Siri/Google same-language,
+                   then exact-lang local, local, first, system
+                   default. '(Default)' preview hears the run voice. */
+                let remembered = ov ? (ov.voiceName || '')
+                    : (activeLang === 'zh' ? profile.voiceZh : profile.voiceEn);
+                let selected = TTSVoiceUtil.find(remembered, activeLang);
+                let voiceSource = selected ? 'named' : null;
+                if (!selected) { let voices = this.synth.getVoices(); selected = voices.find(x => (activeLang === 'zh' ? TTSVoiceUtil.isZh(x) : TTSVoiceUtil.isEn(x)) && (x.name.includes('Siri') || x.name.includes('Google'))) || null;
+                    if (selected) voiceSource = 'fallback-siri-google'; }
+                /* v48: always name a voice object when one exists;
+                   '(system default)' in every silent-run diag */
+                if (!selected) { try { let cands = TTSVoiceUtil.list(activeLang);
+                    let wantLang = activeLang === 'zh' ? 'zh-tw' : 'en-us';
+                    selected = cands.find(x => (x.lang || '').toLowerCase().replace(/_/g,'-') === wantLang && x.localService)
+                        || cands.find(x => x.localService) || cands[0] || null;
+                    if (selected) voiceSource = 'fallback-local'; } catch(e) {} }
+                if (selected) { try { msg.voice = selected; } catch(e) { selected = null; voiceSource = null; } } /* v48 */
+                msg.rate = params.rate; msg.pitch = params.pitch; msg.volume = params.volume;
+                if (job.diag) { job.diag.voiceName = selected ? selected.name : '(system default)'; job.diag.lang = msg.lang; job.diag.rate = rate; job.diag.rateSource = job._rateSource || null;
+                    job.diag.pitch = params.pitch; job.diag.volume = params.volume; /* v66 actual params */
+                    job.diag.styleId = params.styleId; job.diag.styleSource = job._styleSource || null;
+                    job.diag.rateClamped = !!params.rateClamped;
+                    job.diag.voiceSource = voiceSource || 'system-default';
+                    job.diag.previewGen = job.previewGen != null ? job.previewGen : null;
+                    job.diag.speakSource = job.category + (job.preflightIntro ? ':intro' : '') + ':attempt' + attempt;
                     /* v49 diag: distinguish gesture-window vs residue */
                     job.diag.gestureKind = this._lastGesture.kind;
                     job.diag.gestureAgeMs = this._lastGesture.at ? Date.now() - this._lastGesture.at : null;
@@ -5365,7 +5468,8 @@ class VoicePlayer {
         pf.attempts.push(att);
         this._pfSet(pf, 'PREPARING');
         let lang = String(pf.lang || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
-        let expectedMs = this._expectedMs(pf.txt, lang, 1.08);
+        let _pfProfile = AppState.state.profiles[AppState.state.activeP] || {};
+        let expectedMs = this._expectedMs(pf.txt, lang, resolveVoiceParams(_pfProfile.ttsStyle, _pfProfile.ttsRate).rate); /* v66 */
         /* overall safety: explicit TIMEOUT, never fake success */
         let safetyMs = pf.safetyMsOverride || Math.round(Math.max(pf.minimumFrozenMs + 20000, 30000, expectedMs * 2.5 + 8000));
         clearTimeout(pf.safetyTimer);
@@ -5510,7 +5614,8 @@ class VoicePlayer {
         if (!this._cur && !this.q.length) this._forceReleaseDuck();
         return true;
     }
-    clear(why) { this.purgePendingSafety(why || 'clear'); /* v63 */
+    clear(why) { this._previewGen++; clearTimeout(this._previewTimer); this._previewTimer = null; /* v66 pending preview dies with clear */
+        this.purgePendingSafety(why || 'clear'); /* v63 */
         this._resetWarnGate(); this._flush(why || 'clear'); } /* single cancel path, callbacks fire once; gate resets (epoch++) so resume can warn again and old jobs cannot write the new gate */
     _onstartLatency(tasks) {
         /* speak->start distribution over the diagnostic ring; the
@@ -6362,7 +6467,7 @@ class AppController {
             else if(a === 'save-runner') { if(!this.validateRunnerForm()) return; this.saveRunnerModal(); }
             else if(a === 'delete-runner') {if(this._deleteRevealName)this.deleteRunner(this._deleteRevealName);this.setProfileDeleteReveal(false);}
             else if(a === 'switch-runner') this.switchRunner(t.dataset.name);
-            else if(a === 'add-runner-mode') { document.getElementById('runnerSelectorRow').querySelectorAll('.runner-tag').forEach(x=>x.classList.remove('active')); t.classList.add('active'); this.clearRunnerForm(); this.setProfileDeleteReveal(false); this.validateRunnerForm(); }
+            else if(a === 'add-runner-mode') { VoiceApp.cancelPreview('add-runner'); document.getElementById('runnerSelectorRow').querySelectorAll('.runner-tag').forEach(x=>x.classList.remove('active')); t.classList.add('active'); this.clearRunnerForm(); this.setProfileDeleteReveal(false); this.validateRunnerForm(); }
             else if(a === 'open-history') {this.setProfileDeleteReveal(false);this.openHistory({migrate:true});}
             else if(a === 'close-history') { this.closeModal('historyModal'); this.viewingProfile = null; }
             else if(a === 'clear-history') { const sel=document.getElementById('histRunnerSelect'),target=sel.value; if(target&&AppState.state.profiles[target]&&window.__RUNPRO_V8__)window.__RUNPRO_V8__.requestClearHistory(target); }
@@ -6708,7 +6813,7 @@ class AppController {
 
                 if(c.id === 'segLang' || c.id === 'segUnit' || c.id === 'segSex') {
                     if(c.id === 'segUnit') { this.syncFormToProfile(); p.unit = b.dataset.val; this.saveData(); this.populateRunnerForm(p); }
-                    else if(c.id==='segLang'){let oldLang=p.lang||'zh',voiceSel=document.getElementById('rmVoiceSelect');if(voiceSel){if(oldLang==='zh')p.voiceZh=voiceSel.value;else p.voiceEn=voiceSel.value;}p.lang=b.dataset.val;this.refreshVoicePreferenceUI(p,p.lang);this.saveData();VoiceApp.clear();window.__runproV56RefreshSettings&&__runproV56RefreshSettings();}
+                    else if(c.id==='segLang'){let oldLang=p.lang||'zh',voiceSel=document.getElementById('rmVoiceSelect');if(voiceSel){if(oldLang==='zh')p.voiceZh=voiceSel.value;else p.voiceEn=voiceSel.value;}p.lang=b.dataset.val;this.refreshVoicePreferenceUI(p,p.lang);this.saveData();window.__runproV56RefreshSettings&&__runproV56RefreshSettings();this.previewTtsPreference(80,'language');} /* v66 language adjustment previews in the new language */
                     else if (c.id === 'segSex') { p.gender = b.dataset.val; this.saveData(); }
                     this.updateI18n(); this.updateUIDataOnly(); this.charts.drawAll();
                 } else if(c.id==='segIncStep'){p.incStep=parseFloat(b.dataset.val);let hb=this.getProfileHardwareBounds(p.unit!=='imperial');p.warmInc=Utils.clamp(Utils.roundInc(p.warmInc??p.mnInc??0,p.incStep),hb.minInc,hb.maxInc);p.coolInc=Utils.clamp(Utils.roundInc(p.coolInc??p.mnInc??0,p.incStep),hb.minInc,hb.maxInc);let wi=document.getElementById('rmWarmInc'),ci=document.getElementById('rmCoolInc');if(wi)wi.value=p.warmInc.toFixed(1);if(ci)ci.value=p.coolInc.toFixed(1);this.saveData();this.recalc(true);}
@@ -6720,9 +6825,9 @@ class AppController {
             });
         });
 
-        document.getElementById('rmVoiceSelect').addEventListener('change',e=>{let p=AppState.state.profiles[AppState.state.activeP],lang=document.querySelector('#segLang .seg-btn.active')?.dataset.val||p.lang;if(lang==='zh')p.voiceZh=e.target.value;else p.voiceEn=e.target.value;clearTimeout(this.saveDebounceTimer);this.flushProfileData();VoiceApp.clear();});
-        document.getElementById('rmStyleSelect').addEventListener('change',e=>{if(window.__runproV56StyleRate&&__runproV56StyleRate('style',e.target.value)){VoiceApp.clear();this.previewTtsPreference(80);return;}let p=AppState.state.profiles[AppState.state.activeP],style=TTS_STYLES[e.target.value||'default']||TTS_STYLES.default,rate=style.rate==null?1.08:style.rate,slider=document.getElementById('rmRateSlider'),out=document.getElementById('rmRateValue');p.ttsStyle=e.target.value||'default';p.ttsRate=rate;slider.value=rate.toFixed(2);out.textContent=`${rate.toFixed(2)}x`;clearTimeout(this.saveDebounceTimer);this.flushProfileData();VoiceApp.clear();this.previewTtsPreference(80);});
-        document.getElementById('rmRateSlider').addEventListener('input',e=>{if(window.__runproV56StyleRate&&__runproV56StyleRate('rate',e.target.value)){VoiceApp.clear();this.previewTtsPreference(250);return;}let rate=Utils.clamp(parseFloat(e.target.value)||1.08,.5,2),p=AppState.state.profiles[AppState.state.activeP];p.ttsRate=rate;document.getElementById('rmRateValue').textContent=`${rate.toFixed(2)}x`;this.saveData();VoiceApp.clear();this.previewTtsPreference(250);});
+        document.getElementById('rmVoiceSelect').addEventListener('change',e=>{let p=AppState.state.profiles[AppState.state.activeP],lang=document.querySelector('#segLang .seg-btn.active')?.dataset.val||p.lang;if(lang==='zh')p.voiceZh=e.target.value;else p.voiceEn=e.target.value;clearTimeout(this.saveDebounceTimer);this.flushProfileData();this.previewTtsPreference(80,'voice');}); /* v66 voice adjustment previews */
+        document.getElementById('rmStyleSelect').addEventListener('change',e=>{let _r=window.__runproV56StyleRate&&__runproV56StyleRate('style',e.target.value);if(_r===true){this.previewTtsPreference(80,'style');return;}if(_r==='grey')return;let p=AppState.state.profiles[AppState.state.activeP],style=TTS_STYLES[e.target.value||'default']||TTS_STYLES.default,rate=style.rate==null?1:style.rate,slider=document.getElementById('rmRateSlider'),out=document.getElementById('rmRateValue');p.ttsStyle=e.target.value||'default';p.ttsRate=rate;slider.value=rate.toFixed(2);out.textContent=`${rate.toFixed(2)}x`;clearTimeout(this.saveDebounceTimer);this.flushProfileData();this.previewTtsPreference(80,'style');}); /* v66 */
+        document.getElementById('rmRateSlider').addEventListener('input',e=>{let _r=window.__runproV56StyleRate&&__runproV56StyleRate('rate',e.target.value);if(_r===true){this.previewTtsPreference(250,'rate');return;}if(_r==='grey')return;let rate=Utils.clamp(parseFloat(e.target.value)||1,.5,2),p=AppState.state.profiles[AppState.state.activeP];p.ttsRate=rate;document.getElementById('rmRateValue').textContent=`${rate.toFixed(2)}x`;this.saveData();this.previewTtsPreference(250,'rate');}); /* v66 */
         document.getElementById('histRunnerSelect').addEventListener('change', e => { const name=e.target.value; if(!name||!AppState.state.profiles[name]||name===AppState.state.activeP)return; clearTimeout(this.saveDebounceTimer); this.flushProfileData(); VoiceApp.clear(); this.charts.teardown(); AppState.state.activeP=name; this.saveData(); this.updateI18n(); this.syncDialsToProfile(); this.updateUIDataOnly(); this.recalc(true); this.renderRunnerSelector(); this.populateRunnerForm(AppState.state.profiles[name]); this.refreshRunnerInsightPanel(); this.updatePhaseAllocationUI(); this.refreshPhaseAutoUI(); this.openHistory({migrate:false}); });
         BgWorker.onmessage = e => { if (AppState.state.runStatus === 'RUNNING') { this.logicTick(e.data.dt); } };
     }
@@ -6771,10 +6876,13 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         let d=i18n[lang]||i18n.zh,current=lang==='zh'?(p.voiceZh||''):(p.voiceEn||'');select.innerHTML='';select.add(new Option(d.opt_default||'(Default)',''));
         TTSVoiceUtil.list(lang).forEach(v=>select.add(new Option(`${v.name} (${v.lang})${v.localService?' • Local':''}`,v.name)));
         select.value=current&&Array.from(select.options).some(o=>o.value===current)?current:'';
-        styleSel.innerHTML='';Object.entries(TTS_STYLES).forEach(([id,x])=>styleSel.add(new Option(lang==='zh'?x.zh:x.en,id)));styleSel.value=TTS_STYLES[p.ttsStyle]?p.ttsStyle:'default';let rate=document.getElementById('rmRateSlider'),rateOut=document.getElementById('rmRateValue'),style=TTS_STYLES[styleSel.value]||TTS_STYLES.default,effective=Number.isFinite(Number(p.ttsRate))?Number(p.ttsRate):(style.rate==null?1.08:style.rate);if(rate)rate.value=Utils.clamp(effective,.5,2).toFixed(2);if(rateOut)rateOut.textContent=`${Number(rate?.value||effective).toFixed(2)}x`;
+        styleSel.innerHTML='';Object.entries(TTS_STYLES).forEach(([id,x])=>styleSel.add(new Option(lang==='zh'?x.zh:x.en,id)));styleSel.value=TTS_STYLES[p.ttsStyle]?p.ttsStyle:'default';let rate=document.getElementById('rmRateSlider'),rateOut=document.getElementById('rmRateValue'),style=TTS_STYLES[styleSel.value]||TTS_STYLES.default,effective=Number.isFinite(Number(p.ttsRate))?Number(p.ttsRate):(style.rate==null?1:style.rate);if(rate)rate.value=Utils.clamp(effective,.5,2).toFixed(2);if(rateOut)rateOut.textContent=`${Number(rate?.value||effective).toFixed(2)}x`;
+        /* v66: unsaved draft style/rate wins over the profile mirror
+           above (voiceschanged/populate must not silently revert edits) */
+        try{let m=document.getElementById('runnerModal');if(m&&m.classList.contains('show')&&window.__runproV56RefreshSettings)__runproV56RefreshSettings();}catch(e){}
     }
-    getTtsPreviewText(lang,styleId){let style=TTS_STYLES[styleId]||TTS_STYLES.default;return lang==='zh'?(style.zh==='(預設)'?'預設':style.zh):(style.en==='(Default)'?'Default':style.en);}
-    previewTtsPreference(delay=250){clearTimeout(this.ttsPreviewTimer);this.ttsPreviewTimer=setTimeout(()=>{let p=AppState.state.profiles[AppState.state.activeP]||{},lang=document.querySelector('#segLang .seg-btn.active')?.dataset.val||p.lang||'zh',voiceName=document.getElementById('rmVoiceSelect')?.value||'',styleId=document.getElementById('rmStyleSelect')?.value||'default',rate=Utils.clamp(parseFloat(document.getElementById('rmRateSlider')?.value)||1.08,.5,2),style=TTS_STYLES[styleId]||TTS_STYLES.default;VoiceApp.preview({text:this.getTtsPreviewText(lang,styleId),lang,voiceName,rate,pitch:style.rate!=null?style.pitch:1,volume:style.rate!=null?style.volume:1});},delay);} /* v35: VoicePlayer is the only speechSynthesis caller */
+    getTtsPreviewText(lang,styleId){let style=TTS_STYLES[styleId]||TTS_STYLES.default;let name=lang==='zh'?(style.zh==='(預設)'?'預設':style.zh):(style.en==='(Default)'?'Default':style.en);/* v66 style name + a short sentence, long enough to hear the rate, one utterance */return lang==='zh'?name+'，保持呼吸，穩住節奏，我們一起跑到最後':name+', keep breathing, hold your rhythm, and run strong to the finish';}
+    previewTtsPreference(delay=250,reason='adjust'){/* v66 snapshot at adjustment time: later DOM refresh / voiceschanged cannot rewrite the pending preview; generation token in VoiceApp.schedulePreview */let p=AppState.state.profiles[AppState.state.activeP]||{},lang=document.querySelector('#segLang .seg-btn.active')?.dataset.val||p.lang||'zh',voiceName=document.getElementById('rmVoiceSelect')?.value||'',styleId=document.getElementById('rmStyleSelect')?.value||'default',rate=Utils.clamp(parseFloat(document.getElementById('rmRateSlider')?.value)||1,.5,2);VoiceApp.schedulePreview(delay,{text:this.getTtsPreviewText(lang,styleId),lang,voiceName,styleId,rate},reason);} /* v35: VoicePlayer is the only speechSynthesis caller */
     getProgramDisplayName(profile=null){let p=profile||AppState.state.profiles[AppState.state.activeP]||{},d=i18n[p.lang]||i18n.zh,row=d.prog?.[`p${Number(p.lastProg)||0}`];return Array.isArray(row)&&row[0]?row[0]:(p.lang==='zh'?'主要訓練':'Main Training');}
     ensureGlobalPhase(profile=null){let p=profile||AppState.state.profiles[AppState.state.activeP]||{};if(!p.globalPhase||typeof p.globalPhase!=='object'){let x=p.phaseMemory?.[Number(p.lastProg)]||p;p.globalPhase={warmSpd:Number(x.warmSpd??p.warmSpd),warmInc:Number(x.warmInc??p.warmInc),coolSpd:Number(x.coolSpd??p.coolSpd),coolInc:Number(x.coolInc??p.coolInc),warmPct:Number(x.warmPct??p.warmPct??10),coolPct:Number(x.coolPct??p.coolPct??10),phaseManual:{...(x.phaseManual||p.phaseManual||{})}};}return p.globalPhase;}
     captureDisplayedPhase(x){let p=AppState.state.profiles[AppState.state.activeP]||{},met=(document.querySelector('#segUnit .seg-btn.active')?.dataset.val||p.unit)!=='imperial',read=(id,f,old)=>{let v=parseFloat(document.getElementById(id)?.value);return Number.isFinite(v)?v*f:old;},a=this.getPhaseAllocationFromUI();x.warmSpd=read('rmWarmSpd',met?1:1.609344,x.warmSpd??p.warmSpd);x.coolSpd=read('rmCoolSpd',met?1:1.609344,x.coolSpd??p.coolSpd);x.warmInc=read('rmWarmInc',1,x.warmInc??p.warmInc);x.coolInc=read('rmCoolInc',1,x.coolInc??p.coolInc);x.warmPct=a.warmPct;x.coolPct=a.coolPct;x.phaseManual={warmSpd:document.getElementById('rmWarmSpd')?.dataset.manual==='true',warmInc:document.getElementById('rmWarmInc')?.dataset.manual==='true',coolSpd:document.getElementById('rmCoolSpd')?.dataset.manual==='true',coolInc:document.getElementById('rmCoolInc')?.dataset.manual==='true'};return x;}
@@ -6836,7 +6944,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
     switchRunner(name) {
         if(!AppState.state.profiles[name]) return;
         clearTimeout(this.saveDebounceTimer); this.flushProfileData();
-        this.setProfileDeleteReveal(false); VoiceApp.clear(); this.charts.teardown(); AppState.state.activeP = name; this.saveData();
+        this.setProfileDeleteReveal(false); VoiceApp.cancelPreview('runner-switch'); VoiceApp.clear(); this.charts.teardown(); AppState.state.activeP = name; this.saveData();
         requestAnimationFrame(() => { this.updateI18n(); this.recalc(); this.renderRunnerSelector(); this.populateRunnerForm(AppState.state.profiles[name]); });
     }
 
@@ -6844,7 +6952,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
         let keys = Object.keys(AppState.state.profiles); let cName = name || this._deleteRevealName || AppState.state.activeP;
         if(keys.length <= 1 || !AppState.state.profiles[cName]) return false;
         let wasActive = AppState.state.activeP === cName;
-        VoiceApp.clear(); delete AppState.state.profiles[cName];
+        VoiceApp.cancelPreview('runner-delete'); VoiceApp.clear(); delete AppState.state.profiles[cName];
         if (wasActive) AppState.state.activeP = Object.keys(AppState.state.profiles)[0];
         clearTimeout(this.saveDebounceTimer); let _flushOk = this.flushProfileData();
         try { let saved = JSON.parse(localStorage.getItem('pro_treadmill_v63') || 'null');
@@ -8048,7 +8156,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
 
         const optV=(id,f=1)=>{let v=parseFloat(document.getElementById(id).value);return Number.isFinite(v)?v*f:null};
         p.weight=optV('rmWeight',isMet?1:1/2.20462);p.height=optV('rmHeight',isMet?1:1/0.393701);p.inseam=optV('rmInseam',isMet?1:1/0.393701);p.smm=optV('rmSMM',isMet?1:1/2.20462);p.bf=optV('rmBF');p.ecw=optV('rmECW');
-        p.voiceZh=actP.voiceZh||'';p.voiceEn=actP.voiceEn||'';let selectedVoice=document.getElementById('rmVoiceSelect').value;if(p.lang==='zh')p.voiceZh=selectedVoice;else p.voiceEn=selectedVoice;let _v56sr=window.__runproV56DraftStyleRate?__runproV56DraftStyleRate(isNew):null;p.ttsStyle=(_v56sr&&_v56sr.style)||document.getElementById('rmStyleSelect')?.value||actP.ttsStyle||'default';p.ttsRate=Utils.clamp((_v56sr&&_v56sr.rate)||parseFloat(document.getElementById('rmRateSlider')?.value)||actP.ttsRate||1.08,.5,2);
+        p.voiceZh=actP.voiceZh||'';p.voiceEn=actP.voiceEn||'';let selectedVoice=document.getElementById('rmVoiceSelect').value;if(p.lang==='zh')p.voiceZh=selectedVoice;else p.voiceEn=selectedVoice;let _v56sr=window.__runproV56DraftStyleRate?__runproV56DraftStyleRate(isNew):null;p.ttsStyle=(_v56sr&&_v56sr.style)||document.getElementById('rmStyleSelect')?.value||actP.ttsStyle||'default';p.ttsRate=Utils.clamp((_v56sr&&_v56sr.rate)||parseFloat(document.getElementById('rmRateSlider')?.value)||actP.ttsRate||1,.5,2);
         p.customRHR = parseFloat(document.getElementById('rmRHR').value) || null; p.customMHR = parseFloat(document.getElementById('rmMHR').value) || null; p.customVO2 = parseFloat(document.getElementById('rmVO2').value) || null;
 
         AppState.state.hw=this.getProfileHardwareBounds(isMet,true); /* v42 Bug1 root fix: save path previously never read hwMnS/hwMxS/hwMnI/hwMxI into state, so flush persisted the old hw and reopening showed old values */p.maxSpd=getV('rmMxS',isMet?1:1.609344,actP.maxSpd||16);p.mxInc=getV('rmMxI',1,actP.mxInc||15);p.phaseManual={};[['warmInc','rmWarmInc'],['warmSpd','rmWarmSpd'],['coolInc','rmCoolInc'],['coolSpd','rmCoolSpd']].forEach(([k,id])=>p.phaseManual[k]=document.getElementById(id)?.dataset.manual==='true'||(!isNew&&!!actP.phaseManual?.[k]));let phase=this.clampPhaseFieldsToHardware({...actP,...p},isMet,true);p.warmSpd=phase.warmSpd;p.coolSpd=phase.coolSpd;p.warmInc=phase.warmInc;p.coolInc=phase.coolInc;let phaseAlloc=this.getPhaseAllocationFromUI();p.warmPct=phaseAlloc.warmPct;p.coolPct=phaseAlloc.coolPct;if(p.globalPhaseEnabled){let g=this.ensureGlobalPhase(p);Object.assign(g,{warmSpd:p.warmSpd,coolSpd:p.coolSpd,warmInc:p.warmInc,coolInc:p.coolInc,warmPct:p.warmPct,coolPct:p.coolPct,phaseManual:{...p.phaseManual}});}else{p.phaseMemory=p.phaseMemory||{};p.phaseMemory[Number(p.lastProg)||0]={warmSpd:p.warmSpd,warmInc:p.warmInc,coolSpd:p.coolSpd,coolInc:p.coolInc,warmPct:p.warmPct,coolPct:p.coolPct,phaseManual:{...p.phaseManual}};}
@@ -8058,7 +8166,7 @@ getFabState(p){let state=Number(p.gaitUiState);if([1,2,3,4].includes(state))retu
           delete AppState.state.profiles[_from]; }
         AppState.state.activeP=name;AppState.state.profiles[name]=p;clearTimeout(this.saveDebounceTimer);
         this.updateI18n(); this.recalc();
-        if(this.flushProfileData()){ window.__runproV56SettingsSaved&&__runproV56SettingsSaved(name); if(window.__RUNPRO_V17__)window.__RUNPRO_V17__.runOps(); this.closeModal('runnerModal'); NotificationManager.show((i18n[p.lang] || i18n['zh']).warn_save, false); }
+        if(this.flushProfileData()){ VoiceApp.cancelPreview('save'); window.__runproV56SettingsSaved&&__runproV56SettingsSaved(name); if(window.__RUNPRO_V17__)window.__RUNPRO_V17__.runOps(); this.closeModal('runnerModal'); NotificationManager.show((i18n[p.lang] || i18n['zh']).warn_save, false); }
         else { window.__runproV56SettingsSaveFailed&&__runproV56SettingsSaveFailed(); NotificationManager.show(p.lang==='en' ? 'Save failed — profile not stored. Tap Save to retry.' : '儲存失敗，資料還沒存好，請再按一次儲存重試', true); }
     }
 
@@ -8646,7 +8754,7 @@ function next(){const b=document.getElementById('rpmNext');b?.blur();b?.classLis
    anyway, so yielding strictly dominates. Manual intent wins:
    manually paused music never yields/resumes; stopping during
    voice cancels the resume. */
-let voiceYield=null,voiceYieldResumeTimer=null,voiceYieldResumeAttempts=0;
+let voiceYield=null,voiceYieldResumeTimer=null,voiceYieldResumeAttempts=0,voiceYieldResumeCat=null; /* v66 */
 window.__runproVoiceMusicYieldLog=window.__runproVoiceMusicYieldLog||[];
 function logYield(ev,extra){try{window.__runproVoiceMusicYieldLog.push(Object.assign({at:Date.now(),ev},extra||{}));if(window.__runproVoiceMusicYieldLog.length>80)window.__runproVoiceMusicYieldLog.splice(0,window.__runproVoiceMusicYieldLog.length-80)}catch(e){}}
 function yieldForVoice(category){
@@ -8684,7 +8792,8 @@ function scheduleYieldResumeRetry(){
        silently lose the resume; manual stop / no intent still ends it */
     if(!playIntent||manualStreamStop||cur<0||!audio.paused)return;
     let _st=null;try{_st=typeof AppState!=='undefined'&&AppState.state.runStatus}catch(e){}
-    if(voiceBusy()||document.hidden||_st!=='RUNNING'||(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('yield-retry'))){
+    let _previewStopped=voiceYieldResumeCat==='preview-tts'&&_st==='STOPPED';
+    if(voiceBusy()||document.hidden||(_st!=='RUNNING'&&!_previewStopped)||(!_previewStopped&&window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('yield-retry'))){
       if(voiceYieldResumeAttempts<delays.length)scheduleYieldResumeRetry();
       return;}
     voiceYieldResumeAttempts++;
@@ -8695,16 +8804,25 @@ function scheduleYieldResumeRetry(){
 }
 function releaseVoiceYield(reason){
   if(!voiceYield)return false;
-  const y=voiceYield;voiceYield=null;
+  const y=voiceYield;voiceYield=null;voiceYieldResumeCat=y.category||null; /* v66 */
   const srcSame=(audio.src||'')===y.src;
   if(!playIntent||manualStreamStop){logYield('resume-skipped-manual',{reason,stream:y.stream,srcSame});return true}
   let st=null;try{st=typeof AppState!=='undefined'&&AppState.state.runStatus}catch(e){}
-  if(document.hidden||st==='PAUSED'||st==='STOPPED'){
+  /* v66: a settings preview borrowed explicitly-playing music in
+     STOPPED; give it back same-source instead of deferring to the
+     next run (old behaviour left the music dead after preview).
+     Manual stop above still wins; mode flipped to non-music since
+     the yield still blocks the resume. */
+  const previewStoppedResume=y.category==='preview-tts'&&st==='STOPPED'&&!document.hidden&&y.wasPlaying;
+  if((document.hidden||st==='PAUSED'||st==='STOPPED')&&!previewStoppedResume){
     if(document.hidden)resumeVisible=true;else resumeRun=true;
     logYield('resume-deferred-state',{reason,stream:y.stream,srcSame,status:st,hidden:!!document.hidden});
     return true;
   }
-  if(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('yield-release')){logYield('resume-skipped-mode',{reason,stream:y.stream,srcSame});return true}
+  if(previewStoppedResume){
+    try{const curG=window.__RUNPRO_V56__&&__RUNPRO_V56__.current?__RUNPRO_V56__.current():null;
+      if(curG&&!curG.musicOn){logYield('resume-skipped-mode',{reason,stream:y.stream,srcSame,via:'preview-stopped'});return true}}catch(e){}
+  }else if(window.__runproV55MusicAllowed&&!__runproV55MusicAllowed('yield-release')){logYield('resume-skipped-mode',{reason,stream:y.stream,srcSame});return true}
   if(audio.ended){logYield('resume-skipped-ended',{reason,stream:y.stream,srcSame});return true}
   if(!audio.paused){logYield('already-playing',{reason,stream:y.stream,srcSame});return true}
   logYield('resume',{reason,stream:y.stream,srcSame,heldMs:Date.now()-y.at});
@@ -15041,7 +15159,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
 
   function snapshotPayload(final) {
     var payload = {
-      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v65',
+      app: 'runpro', titleVersion: 'v18.0', debugLayer: 'v66',
       armedAt: session.armedAt, startedAt: session.startedAt,
       endedAt: final ? now() : null, sawRunning: !!session.sawRunning,
       dropped: session.dropped, events: session.events,
@@ -15054,6 +15172,7 @@ window.__RUNPRO_V38__={VERSION:'38.0',
     try { payload.v63 = window.__runproV63Debug ? __runproV63Debug() : null; } catch (e) { payload.v63 = null; } /* v63 interrupt replay */
     try { payload.v64 = window.__runproV64Debug ? __runproV64Debug() : null; } catch (e) { payload.v64 = null; } /* v64 force beat chain */
     try { payload.v65 = window.__runproV65Debug ? __runproV65Debug() : null; } catch (e) { payload.v65 = null; } /* v65 energy panel */
+    try { payload.v66 = window.__runproV66Debug ? __runproV66Debug() : null; } catch (e) { payload.v66 = null; } /* v66 preview decision chain */
     payload.beatYieldLog = (window.__runproBeatYieldLog || []).slice();
     if (final) {
       try {
@@ -15668,18 +15787,21 @@ function normGroup(g,p){
     musicOn:!!g.musicOn,musicId:typeof g.musicId==='string'?g.musicId:'',
     coachOn:g.coachOn!==false,
     style:validStyle(g.style)?g.style:'default',
-    rate:Number.isFinite(+g.rate)?Math.min(2,Math.max(.5,+g.rate)):((p&&Number.isFinite(+p.ttsRate))?Math.min(2,Math.max(.5,+p.ttsRate)):1.08)};
+    rate:Number.isFinite(+g.rate)?Math.min(2,Math.max(.5,+g.rate)):((p&&Number.isFinite(+p.ttsRate))?Math.min(2,Math.max(.5,+p.ttsRate)):1)};
   if(out.musicOn&&out.coachOn)out.musicOn=false; /* coach priority */
   if(!out.musicId||!trackById(out.musicId)){out.musicId=policeId();if(g.musicId||g._invalidMusic)out._invalidMusic=true;}
   else if(g._invalidMusic)out._invalidMusic=true;
   return out;}
-function migrationFixed(p){return normGroup({beatOn:p.beatOn!==false,offset:p.cadenceOffsetPct||0,musicOn:false,musicId:policeId(),coachOn:p.voiceOn!==false,style:p.ttsStyle||'default',rate:p.ttsRate||1.08},p)}
+function migrationFixed(p){return normGroup({beatOn:p.beatOn!==false,offset:p.cadenceOffsetPct||0,musicOn:false,musicId:policeId(),coachOn:p.voiceOn!==false,style:p.ttsStyle||'default',rate:p.ttsRate||1},p)}
 function ensure(p){
   p=p||prof();if(!p)return null;
   if(!p.runAudio||typeof p.runAudio!=='object'||Array.isArray(p.runAudio)){
     p.runAudio={mode:'carry',fixed:migrationFixed(p),lastFinish:null};
   }
   var ra=p.runAudio;
+  if(!ra._v66Norm){ra._v66Norm=1; /* v66 one-time: legacy default+1.08 -> 1.00 both groups; manual 1.08 after this is a user choice */
+    [ra.fixed,ra.lastFinish].forEach(function(g){
+      if(g&&typeof g==='object'&&(!g.style||g.style==='default')&&+g.rate===1.08)g.rate=1;});}
   if(ra.mode!=='fixed')ra.mode='carry';
   ra.fixed=(ra.fixed&&typeof ra.fixed==='object'&&!Array.isArray(ra.fixed))?normGroup(ra.fixed,p):migrationFixed(p);
   if(ra.lastFinish===undefined)ra.lastFinish=null;
@@ -16030,9 +16152,9 @@ function refreshSettings(){
   if(kept.rf)document.getElementById('v55RateSlot').appendChild(kept.rf);
   if(voiceField)document.getElementById('v61VoiceSlot').appendChild(voiceField); /* v61 */
   var ss=document.getElementById('rmStyleSelect'),rs=document.getElementById('rmRateSlider');
-  if(ss){ss.disabled=grey||grp.musicOn;ss.setAttribute('aria-disabled',String(grey||grp.musicOn)); /* v61 music greys coach style */
+  if(ss){ss.disabled=grey;ss.setAttribute('aria-disabled',String(grey)); /* v66 music mode keeps style editable: it drives intro/:45/warning too */
     if([].some.call(ss.options,function(o){return o.value===grp.style}))ss.value=grp.style;}
-  if(rs){rs.disabled=grey||grp.musicOn;rs.setAttribute('aria-disabled',String(grey||grp.musicOn)); /* v61 */
+  if(rs){rs.disabled=grey;rs.setAttribute('aria-disabled',String(grey)); /* v66 */
     rs.value=grp.rate;var out=document.getElementById('rmRateValue');
     if(out)out.textContent=(+grp.rate).toFixed(2)+'x';}
   wireSettings(grey);}
@@ -16076,17 +16198,17 @@ function captureStyleRate(){
 window.__runproV56StyleRate=function(kind,value){
   var modal=document.getElementById('runnerModal');
   if(!draft||!modal||!modal.classList.contains('show'))return false;
-  if(draft.mode!=='fixed'){greyNotice();refreshSettings();return true;}
+  if(draft.mode!=='fixed'){greyNotice();refreshSettings();return 'grey';} /* v66 handler must not preview a rejected edit */
   var g=normGroup(draft.fixed,prof());
   if(kind==='style'){
     g.style=validStyle(value)?value:'default';
-    var rate=1.08;
-    try{var st=TTS_STYLES[g.style];rate=(st&&st.rate!=null)?st.rate:1.08;}catch(e){}
+    var rate=1;
+    try{var st=TTS_STYLES[g.style];rate=(st&&st.rate!=null)?st.rate:1;}catch(e){}
     g.rate=rate;draft.fixed=g;
     var rs=document.getElementById('rmRateSlider'),out=document.getElementById('rmRateValue');
     if(rs)rs.value=rate.toFixed(2);if(out)out.textContent=rate.toFixed(2)+'x';
   }else{
-    g.rate=Math.min(2,Math.max(.5,+value||1.08));draft.fixed=g;
+    g.rate=Math.min(2,Math.max(.5,+value||1));draft.fixed=g;
     var out2=document.getElementById('rmRateValue');
     if(out2)out2.textContent=g.rate.toFixed(2)+'x';
   }
@@ -16103,7 +16225,7 @@ window.__runproV56DraftRunAudio=function(isNew){
     var ss=document.getElementById('rmStyleSelect'),rs=document.getElementById('rmRateSlider');
     return{mode:'carry',fixed:stripGroup(normGroup({beatOn:true,offset:0,musicOn:false,
       musicId:policeId(),coachOn:true,style:ss?ss.value:'default',
-      rate:rs?+rs.value:1.08},prof())),lastFinish:null};}
+      rate:rs?+rs.value:1},prof())),lastFinish:null};}
   if(!draft)return null;
   captureStyleRate();
   var copy=JSON.parse(JSON.stringify(draft));
@@ -16115,12 +16237,13 @@ window.__runproV56DraftStyleRate=function(isNew){
   if(isNew&&draft){captureStyleRate();var g0=draftGroup();return{style:g0.style,rate:g0.rate};} /* v57 C-09 */
   if(isNew){var ss=document.getElementById('rmStyleSelect'),rs=document.getElementById('rmRateSlider');
     return{style:ss&&validStyle(ss.value)?ss.value:'default',
-      rate:rs?Math.min(2,Math.max(.5,+rs.value||1.08)):1.08};}
+      rate:rs?Math.min(2,Math.max(.5,+rs.value||1)):1};}
   if(!draft)return null;
   captureStyleRate();
   var g=draftGroup();
   return{style:g.style,rate:g.rate};};
 window.__runproV56SettingsSaved=function(name){
+  try{if(typeof VoiceApp!=='undefined')VoiceApp.cancelPreview('save');}catch(e){} /* v66 */
   settingsSaved=true;
   var p=prof(name);if(p)ensure(p);
   draft=null;snapBefore=null;draftOwner=null;
@@ -16130,6 +16253,7 @@ window.__runproV56SettingsSaved=function(name){
 window.__runproV56SettingsSaveFailed=function(){
   settingsSaved=false;log('settings-save-failed',{});};
 function cancelSettings(via){
+  try{if(typeof VoiceApp!=='undefined')VoiceApp.cancelPreview('settings-cancel');}catch(e){} /* v66 */
   if(!draft)return;
   var p=prof(draftOwner);
   if(p&&snapBefore&&draftOwner===AppState.state.activeP){
@@ -17455,5 +17579,29 @@ hit('layer-loaded');
 })();
 </script>
 
+<script id="runpro-v66-voice-sync">
+/* v66: closing runner settings by ANY path (cancel, X, overlay,
+   save) cancels the pending style/rate/voice/language preview.
+   Only the preview dies; warning/emergency queue is untouched.
+   Parameter sync itself lives in resolveVoiceParams + VoicePlayer. */
+(function(){'use strict';
+ function arm(){
+  var m=document.getElementById('runnerModal');
+  if(!m||m.__v66Observed)return;
+  m.__v66Observed=true;
+  var wasShow=m.classList.contains('show');
+  new MutationObserver(function(){
+    var show=m.classList.contains('show');
+    if(!show&&wasShow){
+      try{if(typeof VoiceApp!=='undefined')VoiceApp.cancelPreview('modal-close');}catch(e){}
+    }
+    wasShow=show;
+  }).observe(m,{attributes:true,attributeFilter:['class']});
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',arm);
+ else arm();
+ setInterval(arm,1000);
+})();
+</script>
 </body>
 </html>
